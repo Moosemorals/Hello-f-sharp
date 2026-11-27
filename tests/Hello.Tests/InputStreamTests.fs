@@ -1,4 +1,4 @@
-module InputByteStreamTests
+module InputStreamTests
 
 open System.IO
 open System.Text
@@ -6,15 +6,15 @@ open Xunit
 open Hello.Parsing
 
 let private streamOf (s: string) =
-    new InputByteStream(new MemoryStream(Encoding.UTF8.GetBytes s), ignore)
+    new InputStream(new MemoryStream(Encoding.UTF8.GetBytes s), ignore)
 
 [<Fact>]
-let ``Next returns characters in order then None`` () =
+let ``Next returns code points in order then EOF`` () =
     use input = streamOf "ab"
 
-    Assert.Equal(ValueSome(Rune 'a'), input.Next())
-    Assert.Equal(ValueSome(Rune 'b'), input.Next())
-    Assert.Equal(ValueNone, input.Next())
+    Assert.Equal(Codepoint(Rune 'a'), input.Next())
+    Assert.Equal(Codepoint(Rune 'b'), input.Next())
+    Assert.Equal(EOF, input.Next())
 
 [<Fact>]
 let ``PushBack returns pushed runes before the stream, last in first out`` () =
@@ -22,15 +22,15 @@ let ``PushBack returns pushed runes before the stream, last in first out`` () =
     input.PushBack(Rune 'a')
     input.PushBack(Rune 'b')
 
-    Assert.Equal(ValueSome(Rune 'b'), input.Next())
-    Assert.Equal(ValueSome(Rune 'a'), input.Next())
-    Assert.Equal(ValueSome(Rune 'c'), input.Next())
+    Assert.Equal(Codepoint(Rune 'b'), input.Next())
+    Assert.Equal(Codepoint(Rune 'a'), input.Next())
+    Assert.Equal(Codepoint(Rune 'c'), input.Next())
 
-let private readAll (input: InputByteStream) =
+let private readAll (input: InputStream) =
     let rec loop (acc: StringBuilder) =
         match input.Next() with
-        | ValueSome rune -> loop (acc.Append(rune.ToString()))
-        | ValueNone -> acc.ToString()
+        | Codepoint rune -> loop (acc.Append(rune.ToString()))
+        | EOF -> acc.ToString()
 
     loop (StringBuilder())
 
@@ -59,29 +59,29 @@ let ``Next normalises CR and CRLF line endings to LF`` (input: string, expected:
 let ``Pushed back runes are not checked a second time`` () =
     let errors = ResizeArray<ParseError>()
     use input =
-        new InputByteStream(
+        new InputStream(
             new MemoryStream(Encoding.UTF8.GetBytes "\u0001x"),
             errors.Add
         )
     let control = Rune 0x1
 
-    Assert.Equal(ValueSome control, input.Next())
+    Assert.Equal(Codepoint control, input.Next())
     Assert.Equal<ParseError>([ ParseError.ControlCharacterInInputStream ], errors)
 
     input.PushBack control
 
-    Assert.Equal(ValueSome control, input.Next())
-    Assert.Equal(ValueSome(Rune 'x'), input.Next())
+    Assert.Equal(Codepoint control, input.Next())
+    Assert.Equal(Codepoint(Rune 'x'), input.Next())
     Assert.Equal<ParseError>([ ParseError.ControlCharacterInInputStream ], errors)
 
 [<Fact>]
 let ``Next returns one rune per supplementary character`` () =
     use input = streamOf "\U0001F600\U0010FFFFx"
 
-    Assert.Equal(ValueSome(Rune 0x1F600), input.Next())
-    Assert.Equal(ValueSome(Rune 0x10FFFF), input.Next())
-    Assert.Equal(ValueSome(Rune 'x'), input.Next())
-    Assert.Equal(ValueNone, input.Next())
+    Assert.Equal(Codepoint(Rune 0x1F600), input.Next())
+    Assert.Equal(Codepoint(Rune 0x10FFFF), input.Next())
+    Assert.Equal(Codepoint(Rune 'x'), input.Next())
+    Assert.Equal(EOF, input.Next())
 
 [<Theory>]
 [<InlineData("00D8", "\uFFFD")>]
@@ -89,6 +89,6 @@ let ``Next returns one rune per supplementary character`` () =
 [<InlineData("00DC7800", "\uFFFDx")>]
 let ``Next replaces unpaired surrogates in BOM-marked UTF-16LE input`` (payload: string, expected: string) =
     let bytes = System.Convert.FromHexString("FFFE" + payload)
-    use input = new InputByteStream(new MemoryStream(bytes), ignore)
+    use input = new InputStream(new MemoryStream(bytes), ignore)
 
     Assert.Equal(expected, readAll input)

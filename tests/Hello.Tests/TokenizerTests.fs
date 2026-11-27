@@ -9,7 +9,7 @@ open Hello.Parsing
 let ``Data emits NUL then EOF and reports an unexpected null`` () =
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
-    use input = new InputByteStream(new MemoryStream([| 0uy |]), errors.Add)
+    use input = new InputStream(new MemoryStream([| 0uy |]), errors.Add)
     let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
 
     tokenizer.Run()

@@ -6,60 +6,130 @@ type Attribute = { Name: string; Value: string }
 
 type Token =
     | Doctype of name: string option * publicId: string option * systemId: string option * forceQuirks: bool
-    | StartTag of name: string * attributes: Attribute list * selfClosing: bool
-    | EndTag of name: string
+    | StartTag of name: StringBuilder * attributes: Attribute list * selfClosing: bool
+    | EndTag of name: StringBuilder
     | Comment of string
     | Character of Rune
     | EndOfFile
 
-module Codepoint =
-    let Ampersand = Rune 0x26
-    let ExclamationMark = Rune 0x21
-    let LessThan = Rune 0x3C
-    let Null = Rune 0x0
-    let QuestionMark = Rune 0x3F
-    let Solidus = Rune 0x2F
-
-type private Step =
+type Step =
+    | Stay
     | Next of (unit -> Step)
     | Done
 
-type Tokenizer(input: InputByteStream, onError: ParseError -> unit, onToken: Token -> unit) =
+type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -> unit) =
 
     // locals
     let tempBuffer = StringBuilder()
-
-    // Tests
-    let isASCIIAlpha (c: Rune) =
-        c >= Rune 'A' && c <= Rune 'Z' || c >= Rune 'a' && c <= Rune 'z'
+    let mutable currentToken: Token option = None
 
     // Emit
     let EmitEof () = onToken EndOfFile
     let EmitCharacter (c: Rune) = onToken (Character c)
+    let EmitToken (t: Token) = onToken t
+
+    let (|Is|_|) (expected: Rune) item =
+        match item with
+        | Codepoint c when c = expected -> Some()
+        | _ -> None
+
+    let (|IsAny|_|) (expected: Rune list) item =
+        match item with
+        | Codepoint c when List.contains c expected -> Some c
+        | _ -> None
+
+    let (|Matches|_|) predicate item =
+        match item with
+        | Codepoint c when predicate c -> Some c
+        | _ -> None
 
     // States
-    let rec CharacterReferenceState (resume: unit -> Step) () : Step =
-        failwith "CharacterReferenceState Not Implemented"
-    and DataState () : Step =
+    let rec DataState () : Step =
+        let emitAndContinue c =
+            EmitCharacter c
+            Stay
+
         match input.Next() with
-        | ValueNone ->
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState DataState)
+        | Is Codepoint.LessThan -> Next TagOpenState
+        | Is Codepoint.Null ->
+            onError ParseError.UnexpectedNullCharacter
+            emitAndContinue Codepoint.Null
+        | EOF ->
             EmitEof()
             Done
-        | ValueSome c ->
-            if c = Codepoint.Ampersand then
-                Next(CharacterReferenceState DataState)
-            elif c = Codepoint.LessThan then
-                Next TagOpenState
-            elif c = Codepoint.Null then
-                onError ParseError.UnexpectedNullCharacter
-                EmitCharacter(c)
-                Next DataState
-            else
-                EmitCharacter(c)
-                Next DataState
+        | Codepoint c -> emitAndContinue c
+
+    and TagOpenState () : Step =
+        match input.Next() with
+        | Is Codepoint.ExclamationMark -> Next MarkupDeclarationOpenState
+        | Is Codepoint.Solidus -> Next EndTagOpenState
+        | Matches Codepoint.IsASCIIAlpha c ->
+            currentToken <- Some(StartTag(StringBuilder(), [], false))
+            input.PushBack c
+            Next TagNameState
+        | Is Codepoint.QuestionMark ->
+            tempBuffer.Clear() |> ignore
+            Next ProcessingInstructionOpenState
+        | EOF ->
+            onError EofBeforeTagName
+            EmitCharacter Codepoint.LessThan
+            EmitEof()
+            Done
+        | Codepoint c ->
+            onError InvalidFirstCharacterOfTagName
+            EmitCharacter Codepoint.LessThan
+            input.PushBack c
+            Next DataState
 
     and EndTagOpenState () : Step =
         failwith "EndTagOpenState Not Implemented"
+
+    and TagNameState () : Step =
+        let appendCharToTagName (c: Rune) =
+            match currentToken with
+            | Some(StartTag(name, _, _))
+            | Some(EndTag name) -> name.Append c |> ignore
+            | _ ->
+                invalidOp (
+                    sprintf "TagNameState: Expects current token to be either StartTag or EndTag, Got %A" currentToken
+                )
+
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
+        | Is Codepoint.Solidus -> Next SelfClosingStartTagState
+        | Is Codepoint.GreaterThan ->
+            EmitToken currentToken.Value
+            Next DataState
+        | Matches Codepoint.IsAsciiUpperAlpha c ->
+            appendCharToTagName (Rune(c.Value + 0x20))
+            Stay
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendCharToTagName Codepoint.ReplacementChar
+            Stay
+        | EOF ->
+            onError EofInTag
+            EmitEof()
+            Done
+        | Codepoint c ->
+            appendCharToTagName c
+            Stay
+
+    and BeforeAttributeNameState () : Step =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
+        | IsAny [ Codepoint.Solidus; Codepoint.GreaterThan ] c ->
+            input.PushBack c
+            Next AfterAttributeNameState
+        | EOF -> Next AfterAttributeNameState
+        | _ -> failwith "not ready"
+
+    and AfterAttributeNameState () : Step =
+        failwith "AfterAttributeNameState Not Implemented"
+
+    and SelfClosingStartTagState () : Step =
+        failwith "SelfClosingStartTagState Not Implemented"
 
     and MarkupDeclarationOpenState () : Step =
         failwith "MarkupDeclarationOpenState Not Implemented"
@@ -67,36 +137,14 @@ type Tokenizer(input: InputByteStream, onError: ParseError -> unit, onToken: Tok
     and ProcessingInstructionOpenState () : Step =
         failwith "ProcessingInstructionOpenState Not Implemented"
 
-    and TagNameState () : Step = failwith "TagNameState Not Implemented"
+    and CharacterReferenceState (resume: unit -> Step) () : Step =
+        failwith "CharacterReferenceState Not Implemented"
 
-    and TagOpenState () : Step =
-        match input.Next() with
-        | ValueNone ->
-            onError EofBeforeTagName
-            EmitCharacter Codepoint.LessThan
-            EmitEof()
-            Done
-        | ValueSome c ->
-            if c = Codepoint.ExclamationMark then
-                Next MarkupDeclarationOpenState
-            else if c = Codepoint.Solidus then
-                Next EndTagOpenState
-            else if c = Codepoint.QuestionMark then
-                tempBuffer.Clear() |> ignore
-                Next ProcessingInstructionOpenState
-            else if isASCIIAlpha c then
-                input.PushBack c
-                Next TagNameState
-            else
-                onError InvalidFirstCharacterOfTagName
-                EmitCharacter Codepoint.LessThan
-                input.PushBack c
-                Next DataState
-
-    member this.Run() =
-        let rec loop next =
-            match next () with
+    member this.Run(?initalstate) =
+        let rec loop state =
+            match state () with
+            | Stay -> loop state
             | Next f -> loop f
             | Done -> ()
 
-        loop DataState
+        loop (defaultArg initalstate DataState)

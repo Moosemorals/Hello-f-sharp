@@ -105,8 +105,8 @@ let private toTok (token: Token) =
     match token with
     | Doctype(name, publicId, systemId, forceQuirks) -> Some(Doc(name, publicId, systemId, not forceQuirks))
     | StartTag(name, attributes, selfClosing) ->
-        Some(Start(name, attributes |> List.map (fun a -> a.Name, a.Value) |> List.sort, selfClosing))
-    | EndTag name -> Some(End name)
+        Some(Start(name.ToString(), attributes |> List.map (fun a -> a.Name, a.Value) |> List.sort, selfClosing))
+    | EndTag name -> Some(End(name.ToString()))
     | Comment data -> Some(Cmt data)
     | Character r -> Some(Chars(r.ToString()))
     | EndOfFile -> None
@@ -139,7 +139,7 @@ let private run (file: string) (index: int) =
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
     let bytes = Encoding.UTF8.GetBytes(t.GetProperty("input").GetString())
-    use input = new InputByteStream(new MemoryStream(bytes), errors.Add)
+    use input = new InputStream(new MemoryStream(bytes), errors.Add)
     Tokenizer(input, errors.Add, tokens.Add).Run()
 
     // Word boundaries in spec codes don't always match PascalCase splits (e.g. "noncharacter" vs
