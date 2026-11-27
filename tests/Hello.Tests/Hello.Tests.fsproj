@@ -3,6 +3,13 @@
   <ItemGroup>
     <Compile Include="InputByteStreamTests.fs" />
     <Compile Include="TokenizerTests.fs" />
+    <Compile Include="Html5libTokenizerTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\html5lib-tests\tokenizer\*.test"
+          LinkBase="html5lib-tests\tokenizer"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,170 @@
+module Html5libTokenizerTests
+
+open System
+open System.Collections.Concurrent
+open System.IO
+open System.Text
+open System.Text.Json
+open Xunit
+open Hello.Parsing
+
+type Tok =
+    | Doc of name: string option * publicId: string option * systemId: string option * correctness: bool
+    | Start of name: string * attributes: (string * string) list * selfClosing: bool
+    | End of name: string
+    | Cmt of string
+    | PI of string
+    | Chars of string
+
+let private testsDir =
+    Path.Combine(AppContext.BaseDirectory, "html5lib-tests", "tokenizer")
+
+// namedEntities.test is large; parse each file once rather than once per case.
+let private files = ConcurrentDictionary<string, JsonElement[]>()
+
+let private loadTests (file: string) =
+    files.GetOrAdd(
+        file,
+        fun f ->
+            use doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(testsDir, f)))
+
+            match doc.RootElement.TryGetProperty "tests" with
+            | true, tests -> tests.EnumerateArray() |> Seq.map _.Clone() |> Array.ofSeq
+            // xmlViolation.test uses "xmlViolationTests" and assumes infoset coercion, which we don't do.
+            | _ -> [||]
+    )
+
+let private optionalString (e: JsonElement) =
+    if e.ValueKind = JsonValueKind.Null then None else Some(e.GetString())
+
+let private initialStates (t: JsonElement) =
+    match t.TryGetProperty "initialStates" with
+    | true, s -> [ for x in s.EnumerateArray() -> x.GetString() ]
+    | _ -> [ "Data state" ]
+
+let private isDoubleEscaped (t: JsonElement) =
+    match t.TryGetProperty "doubleEscaped" with
+    | true, v -> v.GetBoolean()
+    | _ -> false
+
+// The tokenizer cannot yet start in a non-Data state, and doubleEscaped inputs carry
+// lone surrogates that neither UTF-8 nor Rune can represent.
+let private isSupported (t: JsonElement) (state: string) =
+    state = "Data state" && not (isDoubleEscaped t)
+
+let private cases (supported: bool) : seq<obj[]> =
+    seq {
+        for path in Directory.GetFiles(testsDir, "*.test") |> Array.sort do
+            let file = Path.GetFileName path
+
+            for index, t in Array.indexed (loadTests file) do
+                for state in initialStates t do
+                    if isSupported t state = supported then
+                        yield [| box file; box index; box state; box (t.GetProperty("description").GetString()) |]
+    }
+
+let supportedCases () = cases true
+let unsupportedCases () = cases false
+
+let private coalesce (tokens: Tok seq) =
+    let out = ResizeArray<Tok>()
+    let pending = StringBuilder()
+
+    let flush () =
+        if pending.Length > 0 then
+            out.Add(Chars(pending.ToString()))
+            pending.Clear() |> ignore
+
+    for t in tokens do
+        match t with
+        | Chars s -> pending.Append s |> ignore
+        | other ->
+            flush ()
+            out.Add other
+
+    flush ()
+    List.ofSeq out
+
+let private parseExpectedToken (e: JsonElement) =
+    let a = e.EnumerateArray() |> Array.ofSeq
+
+    match a[0].GetString() with
+    | "DOCTYPE" -> Doc(optionalString a[1], optionalString a[2], optionalString a[3], a[4].GetBoolean())
+    | "StartTag" ->
+        let attributes =
+            [ for p in a[2].EnumerateObject() -> p.Name, p.Value.GetString() ] |> List.sort
+
+        Start(a[1].GetString(), attributes, a.Length > 3 && a[3].GetBoolean())
+    | "EndTag" -> End(a[1].GetString())
+    | "Comment" -> Cmt(a[1].GetString())
+    | "ProcessingInstruction" -> PI(a[1].GetString())
+    | "Character" -> Chars(a[1].GetString())
+    | other -> failwith $"Unknown html5lib token type '{other}'"
+
+let private toTok (token: Token) =
+    match token with
+    | Doctype(name, publicId, systemId, forceQuirks) -> Some(Doc(name, publicId, systemId, not forceQuirks))
+    | StartTag(name, attributes, selfClosing) ->
+        Some(Start(name, attributes |> List.map (fun a -> a.Name, a.Value) |> List.sort, selfClosing))
+    | EndTag name -> Some(End name)
+    | Comment data -> Some(Cmt data)
+    | Character r -> Some(Chars(r.ToString()))
+    | EndOfFile -> None
+
+// html5lib uses the spec's kebab-case error codes; ParseError cases are their PascalCase forms.
+let private errorCode (e: ParseError) =
+    let name = string e
+    let sb = StringBuilder()
+
+    name
+    |> String.iteri (fun i c ->
+        if i > 0 && Char.IsUpper c then
+            sb.Append('-') |> ignore
+
+        sb.Append(Char.ToLowerInvariant c) |> ignore)
+
+    sb.ToString()
+
+let private run (file: string) (index: int) =
+    let t = (loadTests file)[index]
+
+    let expectedTokens =
+        t.GetProperty("output").EnumerateArray() |> Seq.map parseExpectedToken |> coalesce
+
+    let expectedErrors =
+        match t.TryGetProperty "errors" with
+        | true, errs -> [ for e in errs.EnumerateArray() -> e.GetProperty("code").GetString() ]
+        | _ -> []
+
+    let errors = ResizeArray<ParseError>()
+    let tokens = ResizeArray<Token>()
+    let bytes = Encoding.UTF8.GetBytes(t.GetProperty("input").GetString())
+    use input = new InputByteStream(new MemoryStream(bytes), errors.Add)
+    Tokenizer(input, errors.Add, tokens.Add).Run()
+
+    // Word boundaries in spec codes don't always match PascalCase splits (e.g. "noncharacter" vs
+    // NonCharacter), so match ignoring hyphens, then display the spec's spelling when it matches.
+    let normalise (code: string) = code.Replace("-", "").ToLowerInvariant()
+
+    let toSpecCode (e: ParseError) =
+        let code = errorCode e
+
+        expectedErrors
+        |> List.tryFind (fun x -> normalise x = normalise code)
+        |> Option.defaultValue code
+
+    Assert.Equal<Tok list>(expectedTokens, tokens |> Seq.choose toTok |> coalesce)
+    // Locations aren't compared because ParseError doesn't carry line/col yet.
+    Assert.Equal<string list>(expectedErrors, errors |> Seq.map toSpecCode |> List.ofSeq)
+
+[<Theory>]
+[<MemberData(nameof supportedCases)>]
+[<Trait("Category", "html5lib")>]
+let ``html5lib tokenizer`` (file: string, index: int, initialState: string, description: string) =
+    run file index
+
+[<Theory(Skip = "Needs non-Data initial states or lone-surrogate (doubleEscaped) support")>]
+[<MemberData(nameof unsupportedCases)>]
+[<Trait("Category", "html5lib")>]
+let ``html5lib tokenizer (unsupported)`` (file: string, index: int, initialState: string, description: string) =
+    run file index

@@ -93,9 +93,6 @@ type Tokenizer(input: InputByteStream, onError: ParseError -> unit, onToken: Tok
                 input.PushBack c
                 Next DataState
 
-
-
-
     member this.Run() =
         let rec loop next =
             match next () with

@@ -13,14 +13,14 @@ type InputByteStream(source: System.IO.Stream, onError: ParseError -> unit) =
     let isNull (r: Rune) = r = Rune(0x0)
 
     let isAsciiWhitespace (r: Rune) =
-        r = Rune(0x9)
-        || r = Rune(0xA)
-        || r = Rune(0xC)
-        || r = Rune(0xD)
-        || r = Rune(0x20)
+        r = Rune 0x9
+        || r = Rune 0xA
+        || r = Rune 0xC
+        || r = Rune 0xD
+        || r = Rune 0x20
 
     let isControl (r: Rune) =
-        r <= Rune(0x1f) || (r >= Rune(0x7f) && r <= Rune(0x9f))
+        r <= Rune(0x1f) || r >= Rune(0x7f) && r <= Rune(0x9f)
 
     let isNonCharacter (r: Rune) =
         r >= Rune(0xfdd0) && r <= Rune(0xFDEF)
