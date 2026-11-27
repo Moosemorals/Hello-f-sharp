@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <Compile Include="InputByteStreamTests.fs" />
+    <Compile Include="TokenizerTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\hello.fsproj" />
+  </ItemGroup>
+
+</Project>

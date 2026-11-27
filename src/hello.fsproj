@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="ParseError.fs" />
+    <Compile Include="InputByteStream.fs" />
+    <Compile Include="Tokenizer.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+</Project>
