@@ -1,16 +1,20 @@
 module Hello.Parsing.Codepoint
 
 open System.Text
-let ReplacementChar = Rune 0xFFFD
-let GreaterThan = Rune 0x3E
 let Ampersand = Rune 0x26
+let Apostrophe = Rune 0x27
+let EqualsSign = Rune 0x3D
 let ExclamationMark = Rune 0x21
-let LessThan = Rune 0x3C
+let GraveAccent = Rune 0x60
+let GreaterThanSign = Rune 0x3E
+let LessThanSign = Rune 0x3C
 let Null = Rune 0x0
+let QuotationMark = Rune 0x22
 let QuestionMark = Rune 0x3F
+let ReplacementChar = Rune 0xFFFD
 let Solidus = Rune 0x2F
 
-let IsASCIIAlpha (c: Rune) =
+let IsAsciiAlpha (c: Rune) =
     c >= Rune 'A' && c <= Rune 'Z' || c >= Rune 'a' && c <= Rune 'z'
 let IsNull (r: Rune) = r = Rune(0x0)
 let IsAsciiUpperAlpha (r: Rune) = r >= Rune 'A' && r <= Rune 'Z'

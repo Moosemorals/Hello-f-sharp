@@ -6,11 +6,21 @@ type Attribute = { Name: string; Value: string }
 
 type Token =
     | Doctype of name: string option * publicId: string option * systemId: string option * forceQuirks: bool
-    | StartTag of name: StringBuilder * attributes: Attribute list * selfClosing: bool
-    | EndTag of name: StringBuilder
+    | StartTag of name: string * attributes: Attribute list * selfClosing: bool
+    | EndTag of name: string
     | Comment of string
     | Character of Rune
     | EndOfFile
+
+type private AttributeBuilder = { Name: StringBuilder; Value: StringBuilder }
+
+type private TokenBuilder =
+    | StartTag of name: StringBuilder
+        * attributes: ResizeArray<Attribute>
+        * selfClosing: bool
+        * nextAttribute : AttributeBuilder option
+    | EndTag of name: StringBuilder
+    | Comment of StringBuilder
 
 type Step =
     | Stay
@@ -21,13 +31,60 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     // locals
     let tempBuffer = StringBuilder()
-    let mutable currentToken: Token option = None
+    let mutable currentToken: TokenBuilder option = None
 
     // Emit
-    let EmitEof () = onToken EndOfFile
-    let EmitCharacter (c: Rune) = onToken (Character c)
-    let EmitToken (t: Token) = onToken t
+    let emitEof () = onToken EndOfFile
+    let emitCharacter (c: Rune) = onToken (Character c)
+    let emitToken (t: TokenBuilder) =
+        match t with
+        | StartTag(name, attributes, selfClosing, _) ->
+            onToken (Token.StartTag(name.ToString(), List.ofSeq attributes, selfClosing))
+        | EndTag name -> onToken (Token.EndTag(name.ToString()))
+        | Comment comment -> onToken (Token.Comment(comment.ToString()))
 
+    // Tools
+    let startNewattribute () =
+        match currentToken with
+        | Some(StartTag(name, attributes, selfClosing, _)) ->
+            let b = { Name = StringBuilder(); Value = StringBuilder() }
+            currentToken <- Some(StartTag(name, attributes, selfClosing, Some b))
+            b
+        | _ ->
+            invalidOp (
+                sprintf "BeforeAttributeNameState: Expected current token to be StartTag, Got %A" currentToken
+            )
+
+    let appendToAttributeName (c : Rune) =
+        match currentToken with
+        | Some(StartTag(_, _, __, Some b)) -> b.Name.Append c |> ignore
+        | _ ->
+            invalidOp (
+                sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
+            )
+
+    let appendToAttributeValue (c : Rune) =
+        match currentToken with
+        | Some(StartTag(_, _, __, Some b)) -> b.Value.Append c |> ignore
+        | _ ->
+            invalidOp (
+                sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
+            )
+
+    let commitAttribute () =
+        match currentToken with
+        | Some(StartTag(_, attributes, _, Some attributeBuilder)) ->
+            if attributes.Exists(fun a -> a.Name.ToString() = attributeBuilder.Name.ToString()) then
+                onError DupliateAttribute
+                // Ignore the duplciate
+            else
+                attributes.Add { Name = attributeBuilder.Name.ToString(); Value = attributeBuilder.Value.ToString() }
+
+            currentToken <- Some(StartTag(attributeBuilder.Name, attributes, false, None))
+        | _ -> () // Only commit if we are in a StartTag with an attribute being built
+
+
+    // matchers
     let (|Is|_|) (expected: Rune) item =
         match item with
         | Codepoint c when c = expected -> Some()
@@ -46,17 +103,17 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     // States
     let rec DataState () : Step =
         let emitAndContinue c =
-            EmitCharacter c
+            emitCharacter c
             Stay
 
         match input.Next() with
         | Is Codepoint.Ampersand -> Next(CharacterReferenceState DataState)
-        | Is Codepoint.LessThan -> Next TagOpenState
+        | Is Codepoint.LessThanSign -> Next TagOpenState
         | Is Codepoint.Null ->
             onError ParseError.UnexpectedNullCharacter
             emitAndContinue Codepoint.Null
         | EOF ->
-            EmitEof()
+            emitEof()
             Done
         | Codepoint c -> emitAndContinue c
 
@@ -64,8 +121,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Is Codepoint.ExclamationMark -> Next MarkupDeclarationOpenState
         | Is Codepoint.Solidus -> Next EndTagOpenState
-        | Matches Codepoint.IsASCIIAlpha c ->
-            currentToken <- Some(StartTag(StringBuilder(), [], false))
+        | Matches Codepoint.IsAsciiAlpha c ->
+            currentToken <- Some(StartTag(StringBuilder(), ResizeArray<Attribute>(), false, None))
             input.PushBack c
             Next TagNameState
         | Is Codepoint.QuestionMark ->
@@ -73,33 +130,51 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Next ProcessingInstructionOpenState
         | EOF ->
             onError EofBeforeTagName
-            EmitCharacter Codepoint.LessThan
-            EmitEof()
+            emitCharacter Codepoint.LessThanSign
+            emitEof()
             Done
         | Codepoint c ->
             onError InvalidFirstCharacterOfTagName
-            EmitCharacter Codepoint.LessThan
+            emitCharacter Codepoint.LessThanSign
             input.PushBack c
             Next DataState
 
     and EndTagOpenState () : Step =
-        failwith "EndTagOpenState Not Implemented"
+        match input.Next() with
+        | Matches Codepoint.IsAsciiAlpha c ->
+            currentToken <- Some(EndTag(StringBuilder()))
+            input.PushBack c
+            Next TagNameState
+        | Is Codepoint.GreaterThanSign ->
+            onError MissingEndTagName
+            Next DataState
+        | EOF ->
+            onError EofBeforeTagName
+            emitCharacter Codepoint.LessThanSign
+            emitCharacter Codepoint.Solidus
+            emitEof()
+            Done
+        | Codepoint c ->
+            onError InvalidFirstCharacterOfTagName
+            currentToken <- Some(Comment(StringBuilder()))
+            input.PushBack c
+            Next BogusCommentState
 
     and TagNameState () : Step =
         let appendCharToTagName (c: Rune) =
             match currentToken with
-            | Some(StartTag(name, _, _))
+            | Some(StartTag(name, _, _, _)) -> name.Append c |> ignore
             | Some(EndTag name) -> name.Append c |> ignore
             | _ ->
                 invalidOp (
-                    sprintf "TagNameState: Expects current token to be either StartTag or EndTag, Got %A" currentToken
+                    sprintf "TagNameState: Expected current token to be either StartTag or EndTag, Got %A" currentToken
                 )
 
         match input.Next() with
         | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
         | Is Codepoint.Solidus -> Next SelfClosingStartTagState
-        | Is Codepoint.GreaterThan ->
-            EmitToken currentToken.Value
+        | Is Codepoint.GreaterThanSign ->
+            emitToken currentToken.Value
             Next DataState
         | Matches Codepoint.IsAsciiUpperAlpha c ->
             appendCharToTagName (Rune(c.Value + 0x20))
@@ -110,7 +185,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Stay
         | EOF ->
             onError EofInTag
-            EmitEof()
+            emitEof()
             Done
         | Codepoint c ->
             appendCharToTagName c
@@ -119,14 +194,144 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and BeforeAttributeNameState () : Step =
         match input.Next() with
         | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
-        | IsAny [ Codepoint.Solidus; Codepoint.GreaterThan ] c ->
+        | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c ->
             input.PushBack c
             Next AfterAttributeNameState
         | EOF -> Next AfterAttributeNameState
-        | _ -> failwith "not ready"
+        | Is Codepoint.EqualsSign ->
+            onError UnexpectedEqualsSignBeforeAttributeName
+            (startNewattribute ()).Name.Append Codepoint.EqualsSign |> ignore
+            Next AttributeNameState
+        | Codepoint c ->
+            startNewattribute () |> ignore
+            input.PushBack c
+            Next AttributeNameState
+
+
+    and AttributeNameState () : Step =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace c| IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c ->
+            input.PushBack c
+            Next AfterAttributeNameState
+        | EOF -> Next AfterAttributeNameState
+        | Is Codepoint.EqualsSign -> Next BeforeAttributeValueState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToAttributeName Codepoint.ReplacementChar
+            Stay
+        | Matches Codepoint.IsAsciiUpperAlpha c ->
+            appendToAttributeName (Rune(c.Value + 0x20))
+            Stay
+        | IsAny [ Codepoint.QuotationMark; Codepoint.Apostrophe; Codepoint.LessThanSign ] c ->
+            onError UnexpectedCharacterInAttributeName
+            appendToAttributeName c
+            Stay
+        | Codepoint c ->
+            appendToAttributeName c
+            Stay
 
     and AfterAttributeNameState () : Step =
-        failwith "AfterAttributeNameState Not Implemented"
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace _ -> Stay
+        | Is Codepoint.Solidus -> Next SelfClosingStartTagState
+        | Is Codepoint.EqualsSign -> Next BeforeAttributeValueState
+        | Is Codepoint.GreaterThanSign ->
+            emitToken currentToken.Value
+            Next DataState
+        | EOF ->
+            onError EofInTag
+            emitEof()
+            Done
+        | Codepoint c ->
+            startNewattribute () |> ignore
+            input.PushBack c
+            Next AttributeNameState
+
+    and BeforeAttributeValueState () : Step =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace _ -> Stay
+        | Is Codepoint.QuotationMark -> Next AttributeValueDoubleQuotedState
+        | Is Codepoint.Apostrophe -> Next AttributeValueSingleQuotedState
+        | Is Codepoint.GreaterThanSign ->
+            onError MissingAttributeValue
+            emitToken currentToken.Value
+            Next DataState
+        | EOF ->
+            Next AttributeValueUnquotedState
+        | Codepoint c ->
+            input.PushBack c
+            Next AttributeValueUnquotedState
+
+    and AttributeValueDoubleQuotedState () : Step =
+        match input.Next() with
+        | Is Codepoint.QuotationMark -> Next AfterAttributeValueQuotedState
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueDoubleQuotedState)
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToAttributeValue Codepoint.ReplacementChar
+            Stay
+        | EOF ->
+            onError EofInTag
+            emitEof()
+            Done
+        | Codepoint c ->
+            appendToAttributeValue c
+            Stay
+
+    and AttributeValueSingleQuotedState () : Step =
+        match input.Next() with
+        | Is Codepoint.Apostrophe -> Next AfterAttributeValueQuotedState
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueSingleQuotedState)
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToAttributeValue Codepoint.ReplacementChar
+            Stay
+        | EOF ->
+            onError EofInTag
+            emitEof()
+            Done
+        | Codepoint c ->
+            appendToAttributeValue c
+            Stay
+
+    and AttributeValueUnquotedState () : Step =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueUnquotedState)
+        | Is Codepoint.GreaterThanSign ->
+            emitToken currentToken.Value
+            Next DataState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToAttributeValue Codepoint.ReplacementChar
+            Stay
+        | IsAny [ Codepoint.QuotationMark; Codepoint.Apostrophe; Codepoint.LessThanSign; Codepoint.EqualsSign; Codepoint.GraveAccent ] c->
+            onError UnexpectedCharacterInUnquotedAttributeValue
+            appendToAttributeValue c
+            Stay
+        | EOF ->
+            onError EofInTag
+            emitEof()
+            Done
+        | Codepoint c ->
+            appendToAttributeValue c
+            Stay
+
+    and AfterAttributeValueQuotedState () : Step =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
+        | Is Codepoint.Solidus -> Next SelfClosingStartTagState
+        | Is Codepoint.GreaterThanSign ->
+            emitToken currentToken.Value
+            Next DataState
+        | EOF ->
+            onError EofInTag
+            emitEof()
+            Done
+        | Codepoint c ->
+            onError UnexpectedCharacterInAttributeName
+            input.PushBack c
+            Next BeforeAttributeNameState
 
     and SelfClosingStartTagState () : Step =
         failwith "SelfClosingStartTagState Not Implemented"
@@ -139,6 +344,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and CharacterReferenceState (resume: unit -> Step) () : Step =
         failwith "CharacterReferenceState Not Implemented"
+
+    and BogusCommentState () : Step =
+        failwith "BogusCommentState Not Implemented"
 
     member this.Run(?initalstate) =
         let rec loop state =
