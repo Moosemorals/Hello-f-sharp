@@ -12,12 +12,14 @@ type Token =
     | Character of Rune
     | EndOfFile
 
-type private AttributeBuilder = { Name: StringBuilder; Value: StringBuilder }
+type private AttributeBuilder =
+    {
+        Name: StringBuilder
+        Value: StringBuilder
+    }
 
 type private TokenBuilder =
-    | StartTag of name: StringBuilder
-        * attributes: ResizeArray<AttributeBuilder>
-        * selfClosing: bool
+    | StartTag of name: StringBuilder * attributes: ResizeArray<AttributeBuilder> * selfClosing: bool
     | EndTag of name: StringBuilder * attributes: ResizeArray<AttributeBuilder>
     | Comment of StringBuilder
 
@@ -31,33 +33,37 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     // locals
     let tempBuffer = StringBuilder()
     let mutable currentToken: TokenBuilder option = None
+    let mutable characterReferenceCode = 0
 
     // Tools
+
+    let digitFrom (baseChar: char) (c: Rune) = c.Value - int baseChar
+
     let startNewattribute () =
         match currentToken with
         | Some(StartTag(_, attributes, _))
         | Some(EndTag(_, attributes)) ->
-            attributes.Add { Name = StringBuilder(); Value = StringBuilder() }
+            attributes.Add
+                {
+                    Name = StringBuilder()
+                    Value = StringBuilder()
+                }
         | _ ->
-            invalidOp (
-                sprintf "BeforeAttributeNameState: Expected current token to be StartTag, Got %A" currentToken
-            )
+            invalidOp (sprintf "BeforeAttributeNameState: Expected current token to be StartTag, Got %A" currentToken)
 
-    let appendToAttributeName (c : Rune) =
+    let appendToAttributeName (c: Rune) =
         match currentToken with
         | Some(StartTag(_, attributes, _))
-        | Some(EndTag(_, attributes)) ->
-            attributes[attributes.Count - 1].Name.Append c |> ignore
+        | Some(EndTag(_, attributes)) -> attributes[attributes.Count - 1].Name.Append c |> ignore
         | _ ->
             invalidOp (
                 sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
             )
 
-    let appendToAttributeValue (c : Rune) =
+    let appendToAttributeValue (c: Rune) =
         match currentToken with
         | Some(StartTag(_, attributes, _))
-        | Some(EndTag(_, attributes)) ->
-            attributes[attributes.Count - 1].Value.Append c |> ignore
+        | Some(EndTag(_, attributes)) -> attributes[attributes.Count - 1].Value.Append c |> ignore
         | _ ->
             invalidOp (
                 sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
@@ -65,32 +71,39 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let buildAttributes (attributes: ResizeArray<AttributeBuilder>) : Attribute list =
         attributes
-        |> Seq.map (fun a -> { Name = a.Name.ToString(); Value = a.Value.ToString() } : Attribute)
+        |> Seq.map (fun a ->
+            {
+                Name = a.Name.ToString()
+                Value = a.Value.ToString()
+            }
+            : Attribute)
         |> Seq.distinctBy (fun a -> a.Name)
         |> List.ofSeq
 
     let setSelfClosing () =
         match currentToken with
-        | Some(StartTag(name, attributes, _)) ->
-            currentToken <- Some(StartTag(name, attributes, true))
+        | Some(StartTag(name, attributes, _)) -> currentToken <- Some(StartTag(name, attributes, true))
         | _ ->
-            invalidOp (
-                sprintf "SelfClosingStartTagState: Expected current token to be StartTag, Got %A" currentToken
-            )
+            invalidOp (sprintf "SelfClosingStartTagState: Expected current token to be StartTag, Got %A" currentToken)
 
     // Emit
     let emitEof () = onToken EndOfFile
     let emitCharacter (c: Rune) = onToken (Character c)
+
     let emitToken (t: TokenBuilder) =
         match t with
         | StartTag(name, attributes, selfClosing) ->
-            onToken (Token.StartTag(name.ToString(), buildAttributes attributes , selfClosing))
-        | EndTag (name, attributes) ->
+            onToken (Token.StartTag(name.ToString(), buildAttributes attributes, selfClosing))
+        | EndTag(name, attributes) ->
             if (attributes.Count > 0) then
                 onError ParseError.EndTagWithAttributes
+
             onToken (Token.EndTag(name.ToString(), buildAttributes attributes))
         | Comment comment -> onToken (Token.Comment(comment.ToString()))
 
+    let flushCodepointsConsumedAsCharacterReferences (emit: Rune -> unit) =
+        for r in tempBuffer.ToString().EnumerateRunes() do
+            emit r
 
     // matchers
     let (|Is|_|) (expected: Rune) item =
@@ -115,13 +128,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Stay
 
         match input.Next() with
-        | Is Codepoint.Ampersand -> Next(CharacterReferenceState DataState)
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState DataState emitCharacter)
         | Is Codepoint.LessThanSign -> Next TagOpenState
         | Is Codepoint.Null ->
             onError ParseError.UnexpectedNullCharacter
             emitAndContinue Codepoint.Null
         | EOF ->
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c -> emitAndContinue c
 
@@ -139,7 +152,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | EOF ->
             onError EofBeforeTagName
             emitCharacter Codepoint.LessThanSign
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             onError InvalidFirstCharacterOfTagName
@@ -160,7 +173,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError EofBeforeTagName
             emitCharacter Codepoint.LessThanSign
             emitCharacter Codepoint.Solidus
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             onError InvalidFirstCharacterOfTagName
@@ -193,7 +206,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Stay
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             appendCharToTagName c
@@ -218,7 +231,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and AttributeNameState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace c| IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c ->
+        | Matches Codepoint.IsAsciiWhitespace c
+        | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c ->
             input.PushBack c
             Next AfterAttributeNameState
         | EOF -> Next AfterAttributeNameState
@@ -248,7 +262,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Next DataState
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             startNewattribute () |> ignore
@@ -264,8 +278,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingAttributeValue
             emitToken currentToken.Value
             Next DataState
-        | EOF ->
-            Next AttributeValueUnquotedState
+        | EOF -> Next AttributeValueUnquotedState
         | Codepoint c ->
             input.PushBack c
             Next AttributeValueUnquotedState
@@ -273,14 +286,14 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and AttributeValueDoubleQuotedState () : Step =
         match input.Next() with
         | Is Codepoint.QuotationMark -> Next AfterAttributeValueQuotedState
-        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueDoubleQuotedState)
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueDoubleQuotedState appendToAttributeValue)
         | Is Codepoint.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeValue Codepoint.ReplacementChar
             Stay
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             appendToAttributeValue c
@@ -289,14 +302,14 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and AttributeValueSingleQuotedState () : Step =
         match input.Next() with
         | Is Codepoint.Apostrophe -> Next AfterAttributeValueQuotedState
-        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueSingleQuotedState)
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueSingleQuotedState appendToAttributeValue)
         | Is Codepoint.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeValue Codepoint.ReplacementChar
             Stay
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             appendToAttributeValue c
@@ -305,7 +318,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and AttributeValueUnquotedState () : Step =
         match input.Next() with
         | Matches Codepoint.IsAsciiWhitespace _ -> Next BeforeAttributeNameState
-        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueUnquotedState)
+        | Is Codepoint.Ampersand -> Next(CharacterReferenceState AttributeValueUnquotedState appendToAttributeValue)
         | Is Codepoint.GreaterThanSign ->
             emitToken currentToken.Value
             Next DataState
@@ -313,13 +326,17 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendToAttributeValue Codepoint.ReplacementChar
             Stay
-        | IsAny [ Codepoint.QuotationMark; Codepoint.Apostrophe; Codepoint.LessThanSign; Codepoint.EqualsSign; Codepoint.GraveAccent ] c->
+        | IsAny [ Codepoint.QuotationMark
+                  Codepoint.Apostrophe
+                  Codepoint.LessThanSign
+                  Codepoint.EqualsSign
+                  Codepoint.GraveAccent ] c ->
             onError UnexpectedCharacterInUnquotedAttributeValue
             appendToAttributeValue c
             Stay
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             appendToAttributeValue c
@@ -334,7 +351,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Next DataState
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             onError UnexpectedCharacterInAttributeName
@@ -349,7 +366,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Next DataState
         | EOF ->
             onError EofInTag
-            emitEof()
+            emitEof ()
             Done
         | Codepoint c ->
             onError UnexpectedSolidusInTag
@@ -362,11 +379,124 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and ProcessingInstructionOpenState () : Step =
         failwith "ProcessingInstructionOpenState Not Implemented"
 
-    and CharacterReferenceState (resume: unit -> Step) () : Step =
-        failwith "CharacterReferenceState Not Implemented"
-
     and BogusCommentState () : Step =
         failwith "BogusCommentState Not Implemented"
+
+    and CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) () : Step =
+        tempBuffer.Clear() |> ignore
+
+        match input.Next() with
+        | Matches Codepoint.IsAsciiAlphanumeric c ->
+            input.PushBack c
+            Next(NamedCharacterReferenceState resume emit)
+        | Is Codepoint.NumberSign ->
+            tempBuffer.Append Codepoint.NumberSign |> ignore
+            Next(NumericCharacterReferenceState resume emit)
+        | EOF ->
+            flushCodepointsConsumedAsCharacterReferences emit
+            Next resume
+        | Codepoint c ->
+            flushCodepointsConsumedAsCharacterReferences emit
+            input.PushBack c
+            Next resume
+
+    and NamedCharacterReferenceState resume emit () : Step =
+        failwith "NamedCharacterReferenceState Not Implemented"
+
+    and NumericCharacterReferenceState resume emit () : Step =
+        characterReferenceCode <- 0
+        tempBuffer.Clear() |> ignore
+
+        match input.Next() with
+        | IsAny [ Codepoint.LatinSmallLetterX; Codepoint.LatinCapitalLetterX ] c ->
+            tempBuffer.Append c |> ignore
+            Next(HexadecimalCharacterReferenceStartState resume emit)
+        | Matches Codepoint.IsAsciiDigit c ->
+            input.PushBack c
+            Next(DecimalCharacterReferenceState resume emit)
+        | EOF ->
+            onError AbsenceOfDigitsInNumericCharacterReference
+            flushCodepointsConsumedAsCharacterReferences emit
+            Next resume
+        | Codepoint c ->
+            onError AbsenceOfDigitsInNumericCharacterReference
+            flushCodepointsConsumedAsCharacterReferences emit
+            input.PushBack c
+            Next resume
+
+    and HexadecimalCharacterReferenceStartState resume emit () =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiHexDigit c ->
+            input.PushBack c
+            Next(HexadecimalCharacterReferenceState resume emit)
+        | EOF ->
+            onError AbsenceOfDigitsInNumericCharacterReference
+            flushCodepointsConsumedAsCharacterReferences emit
+            Next resume
+        | Codepoint c ->
+            onError AbsenceOfDigitsInNumericCharacterReference
+            flushCodepointsConsumedAsCharacterReferences emit
+            input.PushBack c
+            Next resume
+
+    and HexadecimalCharacterReferenceState resume emit () =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiDigit c ->
+            characterReferenceCode <- characterReferenceCode * 16 + digitFrom '0' c
+            Stay
+        | Matches Codepoint.IsAsciiUpperHexDigit c ->
+            characterReferenceCode <- characterReferenceCode * 16 + digitFrom 'A' c + 10
+            Stay
+        | Matches Codepoint.IsAsciiLowerHexDigit c ->
+            characterReferenceCode <- characterReferenceCode * 16 + digitFrom 'a' c + 10
+            Stay
+        | Is Codepoint.Semicolon -> Next(NumericCharacterReferenceEndState resume emit)
+        | EOF ->
+            onError MissingSemicolonAfterCharacterReference
+            Next(NumericCharacterReferenceEndState resume emit)
+        | Codepoint c ->
+            onError MissingSemicolonAfterCharacterReference
+            input.PushBack c
+            Next(NumericCharacterReferenceEndState resume emit)
+
+    and DecimalCharacterReferenceState resume emit () =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiDigit c ->
+            characterReferenceCode <- characterReferenceCode * 10 + digitFrom '0' c
+            Stay
+        | Is Codepoint.Semicolon -> Next(NumericCharacterReferenceEndState resume emit)
+        | EOF ->
+            onError MissingSemicolonAfterCharacterReference
+            Next(NumericCharacterReferenceEndState resume emit)
+        | Codepoint c ->
+            onError MissingSemicolonAfterCharacterReference
+            input.PushBack c
+            Next(NumericCharacterReferenceEndState resume emit)
+
+
+    and NumericCharacterReferenceEndState resume emit () =
+        if characterReferenceCode = 0x00 then
+            onError NullCharacterReference
+            characterReferenceCode <- Codepoint.ReplacementChar.Value
+        elif characterReferenceCode > 0x10FFFF then
+            onError CharacterReferenceOutsidUnicodeRange
+            characterReferenceCode <- Codepoint.ReplacementChar.Value
+        elif Codepoint.IsSurrogate characterReferenceCode then
+            onError SurrogateCharacterReference
+            characterReferenceCode <- Codepoint.ReplacementChar.Value
+        elif Codepoint.IsNonCharacter(Rune characterReferenceCode) then
+            onError NonCharacterCharacterReference
+        elif Codepoint.IsControl(Rune characterReferenceCode) then
+            onError ControlCharacterCharacterReference
+
+        characterReferenceCode <- Codepoint.characterReferenceMap characterReferenceCode
+
+        tempBuffer.Clear() |> ignore
+        tempBuffer.Append(Rune characterReferenceCode) |> ignore
+
+        flushCodepointsConsumedAsCharacterReferences emit
+
+        Next resume
 
     member this.Run(?initalstate) =
         let rec loop state =

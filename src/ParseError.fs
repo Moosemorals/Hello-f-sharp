@@ -1,6 +1,9 @@
-
 namespace Hello.Parsing
+
 type ParseError =
+    | AbsenceOfDigitsInNumericCharacterReference
+    | CharacterReferenceOutsidUnicodeRange
+    | ControlCharacterCharacterReference
     | ControlCharacterInInputStream
     | DupliateAttribute
     | EndTagWithAttributes
@@ -9,8 +12,12 @@ type ParseError =
     | InvalidFirstCharacterOfTagName
     | MissingAttributeValue
     | MissingEndTagName
+    | MissingSemicolonAfterCharacterReference
     | MissingWhitespaceBetweenAttributes
+    | NonCharacterCharacterReference
     | NonCharacterInInputStream
+    | NullCharacterReference
+    | SurrogateCharacterReference
     | SurrogateInInputStream
     | UnexpectedCharacterInAttributeName
     | UnexpectedCharacterInUnquotedAttributeValue

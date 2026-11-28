@@ -58,11 +58,10 @@ let ``Next normalises CR and CRLF line endings to LF`` (input: string, expected:
 [<Fact>]
 let ``Pushed back runes are not checked a second time`` () =
     let errors = ResizeArray<ParseError>()
+
     use input =
-        new InputStream(
-            new MemoryStream(Encoding.UTF8.GetBytes "\u0001x"),
-            errors.Add
-        )
+        new InputStream(new MemoryStream(Encoding.UTF8.GetBytes "\u0001x"), errors.Add)
+
     let control = Rune 0x1
 
     Assert.Equal(Codepoint control, input.Next())

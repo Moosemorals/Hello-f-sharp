@@ -35,7 +35,10 @@ let private loadTests (file: string) =
     )
 
 let private optionalString (e: JsonElement) =
-    if e.ValueKind = JsonValueKind.Null then None else Some(e.GetString())
+    if e.ValueKind = JsonValueKind.Null then
+        None
+    else
+        Some(e.GetString())
 
 let private initialStates (t: JsonElement) =
     match t.TryGetProperty "initialStates" with
@@ -60,7 +63,13 @@ let private cases (supported: bool) : seq<obj[]> =
             for index, t in Array.indexed (loadTests file) do
                 for state in initialStates t do
                     if isSupported t state = supported then
-                        yield [| box file; box index; box state; box (t.GetProperty("description").GetString()) |]
+                        yield
+                            [|
+                                box file
+                                box index
+                                box state
+                                box (t.GetProperty("description").GetString())
+                            |]
     }
 
 let supportedCases () = cases true
@@ -129,7 +138,9 @@ let private run (file: string) (index: int) =
     let t = (loadTests file)[index]
 
     let expectedTokens =
-        t.GetProperty("output").EnumerateArray() |> Seq.map parseExpectedToken |> coalesce
+        t.GetProperty("output").EnumerateArray()
+        |> Seq.map parseExpectedToken
+        |> coalesce
 
     let expectedErrors =
         match t.TryGetProperty "errors" with
@@ -144,7 +155,8 @@ let private run (file: string) (index: int) =
 
     // Word boundaries in spec codes don't always match PascalCase splits (e.g. "noncharacter" vs
     // NonCharacter), so match ignoring hyphens, then display the spec's spelling when it matches.
-    let normalise (code: string) = code.Replace("-", "").ToLowerInvariant()
+    let normalise (code: string) =
+        code.Replace("-", "").ToLowerInvariant()
 
     let toSpecCode (e: ParseError) =
         let code = errorCode e
@@ -160,8 +172,7 @@ let private run (file: string) (index: int) =
 [<Theory>]
 [<MemberData(nameof supportedCases)>]
 [<Trait("Category", "html5lib")>]
-let ``html5lib tokenizer`` (file: string, index: int, initialState: string, description: string) =
-    run file index
+let ``html5lib tokenizer`` (file: string, index: int, initialState: string, description: string) = run file index
 
 [<Theory(Skip = "Needs non-Data initial states or lone-surrogate (doubleEscaped) support")>]
 [<MemberData(nameof unsupportedCases)>]
