@@ -69,6 +69,14 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         |> Seq.distinctBy (fun a -> a.Name)
         |> List.ofSeq
 
+    let setSelfClosing () =
+        match currentToken with
+        | Some(StartTag(name, attributes, _)) ->
+            currentToken <- Some(StartTag(name, attributes, true))
+        | _ ->
+            invalidOp (
+                sprintf "SelfClosingStartTagState: Expected current token to be StartTag, Got %A" currentToken
+            )
 
     // Emit
     let emitEof () = onToken EndOfFile
@@ -334,7 +342,19 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Next BeforeAttributeNameState
 
     and SelfClosingStartTagState () : Step =
-        failwith "SelfClosingStartTagState Not Implemented"
+        match input.Next() with
+        | Is Codepoint.GreaterThanSign ->
+            setSelfClosing ()
+            emitToken currentToken.Value
+            Next DataState
+        | EOF ->
+            onError EofInTag
+            emitEof()
+            Done
+        | Codepoint c ->
+            onError UnexpectedSolidusInTag
+            input.PushBack c
+            Next BeforeAttributeNameState
 
     and MarkupDeclarationOpenState () : Step =
         failwith "MarkupDeclarationOpenState Not Implemented"

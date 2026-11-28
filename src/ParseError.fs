@@ -16,3 +16,4 @@ type ParseError =
     | UnexpectedCharacterInUnquotedAttributeValue
     | UnexpectedEqualsSignBeforeAttributeName
     | UnexpectedNullCharacter
+    | UnexpectedSolidusInTag

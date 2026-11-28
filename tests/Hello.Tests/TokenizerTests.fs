@@ -25,12 +25,16 @@ type TagData() =
         base.Add("<", [Token.Character(Rune '<');Token.EndOfFile], [ParseError.EofBeforeTagName])
         base.Add("<7", [Token.Character(Rune '<');Token.Character(Rune '7'); Token.EndOfFile], [ParseError.InvalidFirstCharacterOfTagName])
         base.Add("<a>", [ Token.StartTag("a", [], false); Token.EndOfFile ], [ ])
+        base.Add("<a>b</a>", [ Token.StartTag("a", [], false); Token.Character(Rune 'b'); Token.EndTag("a", []); Token.EndOfFile ], [ ])
+        base.Add("<a/>", [ Token.StartTag("a", [], true); Token.EndOfFile ], [ ])
         base.Add("<a b>", [ Token.StartTag("a", [ { Name ="b"; Value = "" } ], false); Token.EndOfFile ], [ ])
         base.Add("<a b=c>", [ Token.StartTag("a", [ { Name ="b"; Value = "c" } ], false); Token.EndOfFile ], [ ])
         base.Add("<a b=c\u0000d>", [ Token.StartTag("a", [ { Name ="b"; Value = "c\uFFFDd" } ], false); Token.EndOfFile ], [ ParseError.UnexpectedNullCharacter ])
         base.Add("<a b='c'>", [ Token.StartTag("a", [ { Name ="b"; Value = "c" } ], false); Token.EndOfFile ], [ ])
         base.Add("<a b=\"c\">", [ Token.StartTag("a", [ { Name ="b"; Value = "c" } ], false); Token.EndOfFile ], [ ])
         base.Add("<a =c>", [ Token.StartTag("a", [ { Name ="=c"; Value = "" } ], false); Token.EndOfFile ], [ ParseError.UnexpectedEqualsSignBeforeAttributeName ])
+
+        base.Add("<a/b>", [ Token.StartTag("a", [ {Name = "b"; Value = "" } ], false); Token.EndOfFile ], [ ParseError.UnexpectedSolidusInTag ])
 
         base.Add("</a>", [ Token.EndTag("a", []); Token.EndOfFile ], [ ])
         base.Add("</a b>", [ Token.EndTag("a", [ { Name ="b"; Value = "" } ]); Token.EndOfFile ], [ ParseError.EndTagWithAttributes ])

@@ -106,7 +106,7 @@ let private toTok (token: Token) =
     | Doctype(name, publicId, systemId, forceQuirks) -> Some(Doc(name, publicId, systemId, not forceQuirks))
     | StartTag(name, attributes, selfClosing) ->
         Some(Start(name.ToString(), attributes |> List.map (fun a -> a.Name, a.Value) |> List.sort, selfClosing))
-    | EndTag name -> Some(End(name.ToString()))
+    | EndTag(name, _) -> Some(End(name.ToString()))
     | Comment data -> Some(Cmt data)
     | Character r -> Some(Chars(r.ToString()))
     | EndOfFile -> None
