@@ -65,6 +65,12 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
         | ValueSome r -> Codepoint r
         | ValueNone -> EOF
 
+    member this.Peek() : InputItem =
+        match next () with
+        | ValueSome r ->
+            pushbackStack.Push r
+            Codepoint r
+        | ValueNone -> EOF
 
     member this.PushBack(rune: Rune) : unit = pushbackStack.Push rune
 

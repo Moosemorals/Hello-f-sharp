@@ -7,10 +7,11 @@ open Hello.Parsing
 
 [<Fact>]
 let ``Data emits NUL then EOF and reports an unexpected null`` () =
+    let cr = CharacterReference.loadEmpty ()
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
     use input = new InputStream(new MemoryStream [| 0uy |], errors.Add)
-    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+    let tokenizer = Tokenizer(input, cr, errors.Add, tokens.Add)
 
     tokenizer.Run()
 
@@ -110,13 +111,14 @@ let ``open a tag with attributes doesn't catch fire``
     (raw: string, expectedTokens: Token list, expectedErrors: ParseError list)
     =
 
+    let cr = CharacterReference.loadEmpty ()
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
 
     use input =
         new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
 
-    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+    let tokenizer = Tokenizer(input, cr, errors.Add, tokens.Add)
 
     tokenizer.Run()
 

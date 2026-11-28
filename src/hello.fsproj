@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <Compile Include="ParseError.fs" />
+    <Compile Include="CharacterReferences.fs" />
     <Compile Include="Codepoint.fs" />
     <Compile Include="InputStream.fs" />
     <Compile Include="Tokenizer.fs" />

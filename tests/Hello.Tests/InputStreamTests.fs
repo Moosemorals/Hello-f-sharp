@@ -91,3 +91,17 @@ let ``Next replaces unpaired surrogates in BOM-marked UTF-16LE input`` (payload:
     use input = new InputStream(new MemoryStream(bytes), ignore)
 
     Assert.Equal(expected, readAll input)
+
+
+[<Fact>]
+let ``Peek works`` () =
+    use input = streamOf "abc"
+
+    Assert.Equal(Codepoint(Rune 'a'), input.Peek())
+    Assert.Equal(Codepoint(Rune 'a'), input.Peek())
+    Assert.Equal(Codepoint(Rune 'a'), input.Next())
+    Assert.Equal(Codepoint(Rune 'b'), input.Next())
+    Assert.Equal(Codepoint(Rune 'c'), input.Peek())
+    Assert.Equal(Codepoint(Rune 'c'), input.Next())
+    Assert.Equal(EOF, input.Peek())
+    Assert.Equal(EOF, input.Next())
