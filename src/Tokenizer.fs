@@ -28,13 +28,7 @@ type Step =
     | Switch of (unit -> Step)
     | Done
 
-type Tokenizer
-    (
-        input: InputStream,
-        characterRefrences: CharacterReference list,
-        onError: ParseError -> unit,
-        onToken: Token -> unit
-    ) =
+type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -> unit) =
 
     // locals
     let tempBuffer = StringBuilder()
@@ -393,6 +387,7 @@ type Tokenizer
 
     and CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
         tempBuffer.Clear() |> ignore
+        tempBuffer.Append Codepoint.Ampersand |> ignore
 
         match input.Next() with
         | Matches Codepoint.IsAsciiAlphanumeric c ->
@@ -410,24 +405,19 @@ type Tokenizer
             Switch resume
 
     and NamedCharacterReferenceState resume emit inAttribute () : Step =
+        let next = input.Next()
 
-        let countCRPrefix (text: string) =
-            characterRefrences
-            |> List.filter (fun (cr: CharacterReference) -> cr.Name.StartsWith text)
-            |> List.length
+        match next with
+        | Codepoint c -> tempBuffer.Append c |> ignore
+        | _ -> ()
 
-        let getCr (text: string) =
-            characterRefrences
-            |> List.filter (fun (cr: CharacterReference) -> cr.Name = text)
-            |> List.exactlyOne
-
-        match countCRPrefix (tempBuffer.ToString()) with
+        match Entities.prefixCount (tempBuffer.ToString()) with
         | 0 ->
             flushCodepointsConsumedAsCharacterReferences emit
             Switch AmbiguousAmpersandState
         | 1 ->
             let hasSemi = tempBuffer[tempBuffer.Length - 1] = ';'
-            let cr = getCr (tempBuffer.ToString())
+            let replacement = Entities.replace (tempBuffer.ToString())
 
             if
                 inAttribute
@@ -444,12 +434,13 @@ type Tokenizer
                     onError MissingSemicolonAfterCharacterReference
 
                 tempBuffer.Clear() |> ignore
-                tempBuffer.Append(cr.Characters) |> ignore
+                tempBuffer.Append replacement |> ignore
                 flushCodepointsConsumedAsCharacterReferences emit
                 Switch resume
         | _ -> // keep looking
-            tempBuffer.Append(input.Next()) |> ignore
-            Stay
+            match next with
+            | EOF -> Switch resume
+            | _ -> Stay
 
     and AmbiguousAmpersandState () =
         failwith "AmbiguousAmpersandState not implemenetd"
