@@ -3,6 +3,7 @@ namespace Hello.Parsing
 type ParseError =
     | ControlCharacterInInputStream
     | DupliateAttribute
+    | EndTagWithAttributes
     | EofBeforeTagName
     | EofInTag
     | InvalidFirstCharacterOfTagName

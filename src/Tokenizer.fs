@@ -7,7 +7,7 @@ type Attribute = { Name: string; Value: string }
 type Token =
     | Doctype of name: string option * publicId: string option * systemId: string option * forceQuirks: bool
     | StartTag of name: string * attributes: Attribute list * selfClosing: bool
-    | EndTag of name: string
+    | EndTag of name: string * attributes: Attribute list
     | Comment of string
     | Character of Rune
     | EndOfFile
@@ -16,10 +16,9 @@ type private AttributeBuilder = { Name: StringBuilder; Value: StringBuilder }
 
 type private TokenBuilder =
     | StartTag of name: StringBuilder
-        * attributes: ResizeArray<Attribute>
+        * attributes: ResizeArray<AttributeBuilder>
         * selfClosing: bool
-        * nextAttribute : AttributeBuilder option
-    | EndTag of name: StringBuilder
+    | EndTag of name: StringBuilder * attributes: ResizeArray<AttributeBuilder>
     | Comment of StringBuilder
 
 type Step =
@@ -33,23 +32,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     let tempBuffer = StringBuilder()
     let mutable currentToken: TokenBuilder option = None
 
-    // Emit
-    let emitEof () = onToken EndOfFile
-    let emitCharacter (c: Rune) = onToken (Character c)
-    let emitToken (t: TokenBuilder) =
-        match t with
-        | StartTag(name, attributes, selfClosing, _) ->
-            onToken (Token.StartTag(name.ToString(), List.ofSeq attributes, selfClosing))
-        | EndTag name -> onToken (Token.EndTag(name.ToString()))
-        | Comment comment -> onToken (Token.Comment(comment.ToString()))
-
     // Tools
     let startNewattribute () =
         match currentToken with
-        | Some(StartTag(name, attributes, selfClosing, _)) ->
-            let b = { Name = StringBuilder(); Value = StringBuilder() }
-            currentToken <- Some(StartTag(name, attributes, selfClosing, Some b))
-            b
+        | Some(StartTag(_, attributes, _))
+        | Some(EndTag(_, attributes)) ->
+            attributes.Add { Name = StringBuilder(); Value = StringBuilder() }
         | _ ->
             invalidOp (
                 sprintf "BeforeAttributeNameState: Expected current token to be StartTag, Got %A" currentToken
@@ -57,7 +45,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let appendToAttributeName (c : Rune) =
         match currentToken with
-        | Some(StartTag(_, _, __, Some b)) -> b.Name.Append c |> ignore
+        | Some(StartTag(_, attributes, _))
+        | Some(EndTag(_, attributes)) ->
+            attributes[attributes.Count - 1].Name.Append c |> ignore
         | _ ->
             invalidOp (
                 sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
@@ -65,23 +55,33 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let appendToAttributeValue (c : Rune) =
         match currentToken with
-        | Some(StartTag(_, _, __, Some b)) -> b.Value.Append c |> ignore
+        | Some(StartTag(_, attributes, _))
+        | Some(EndTag(_, attributes)) ->
+            attributes[attributes.Count - 1].Value.Append c |> ignore
         | _ ->
             invalidOp (
                 sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
             )
 
-    let commitAttribute () =
-        match currentToken with
-        | Some(StartTag(_, attributes, _, Some attributeBuilder)) ->
-            if attributes.Exists(fun a -> a.Name.ToString() = attributeBuilder.Name.ToString()) then
-                onError DupliateAttribute
-                // Ignore the duplciate
-            else
-                attributes.Add { Name = attributeBuilder.Name.ToString(); Value = attributeBuilder.Value.ToString() }
+    let buildAttributes (attributes: ResizeArray<AttributeBuilder>) : Attribute list =
+        attributes
+        |> Seq.map (fun a -> { Name = a.Name.ToString(); Value = a.Value.ToString() } : Attribute)
+        |> Seq.distinctBy (fun a -> a.Name)
+        |> List.ofSeq
 
-            currentToken <- Some(StartTag(attributeBuilder.Name, attributes, false, None))
-        | _ -> () // Only commit if we are in a StartTag with an attribute being built
+
+    // Emit
+    let emitEof () = onToken EndOfFile
+    let emitCharacter (c: Rune) = onToken (Character c)
+    let emitToken (t: TokenBuilder) =
+        match t with
+        | StartTag(name, attributes, selfClosing) ->
+            onToken (Token.StartTag(name.ToString(), buildAttributes attributes , selfClosing))
+        | EndTag (name, attributes) ->
+            if (attributes.Count > 0) then
+                onError ParseError.EndTagWithAttributes
+            onToken (Token.EndTag(name.ToString(), buildAttributes attributes))
+        | Comment comment -> onToken (Token.Comment(comment.ToString()))
 
 
     // matchers
@@ -122,7 +122,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.ExclamationMark -> Next MarkupDeclarationOpenState
         | Is Codepoint.Solidus -> Next EndTagOpenState
         | Matches Codepoint.IsAsciiAlpha c ->
-            currentToken <- Some(StartTag(StringBuilder(), ResizeArray<Attribute>(), false, None))
+            currentToken <- Some(StartTag(StringBuilder(), ResizeArray<AttributeBuilder>(), false))
             input.PushBack c
             Next TagNameState
         | Is Codepoint.QuestionMark ->
@@ -142,7 +142,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and EndTagOpenState () : Step =
         match input.Next() with
         | Matches Codepoint.IsAsciiAlpha c ->
-            currentToken <- Some(EndTag(StringBuilder()))
+            currentToken <- Some(EndTag(StringBuilder(), ResizeArray<AttributeBuilder>()))
             input.PushBack c
             Next TagNameState
         | Is Codepoint.GreaterThanSign ->
@@ -163,8 +163,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and TagNameState () : Step =
         let appendCharToTagName (c: Rune) =
             match currentToken with
-            | Some(StartTag(name, _, _, _)) -> name.Append c |> ignore
-            | Some(EndTag name) -> name.Append c |> ignore
+            | Some(StartTag(name, _, _))
+            | Some(EndTag(name, _)) -> name.Append c |> ignore
             | _ ->
                 invalidOp (
                     sprintf "TagNameState: Expected current token to be either StartTag or EndTag, Got %A" currentToken
@@ -200,13 +200,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | EOF -> Next AfterAttributeNameState
         | Is Codepoint.EqualsSign ->
             onError UnexpectedEqualsSignBeforeAttributeName
-            (startNewattribute ()).Name.Append Codepoint.EqualsSign |> ignore
+            startNewattribute ()
+            appendToAttributeName Codepoint.EqualsSign
             Next AttributeNameState
         | Codepoint c ->
             startNewattribute () |> ignore
             input.PushBack c
             Next AttributeNameState
-
 
     and AttributeNameState () : Step =
         match input.Next() with

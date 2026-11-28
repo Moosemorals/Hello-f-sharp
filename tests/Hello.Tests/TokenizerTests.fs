@@ -18,19 +18,27 @@ let ``Data emits NUL then EOF and reports an unexpected null`` () =
     Assert.Equal<ParseError>([ ParseError.UnexpectedNullCharacter ], errors)
 
 
-type TokenizerTheoryData() =
-    inherit TheoryData<string, Token[], ParseError[]>()
+type TagData() =
+    inherit TheoryData<string, Token list, ParseError list>()
 
     do
-        base.Add("<a>", [| Token.StartTag("a", [], false); Token.EndOfFile |], [| |])
-        base.Add("<a b>", [| Token.StartTag("a", [ { Name ="b"; Value = "" } ], false); Token.EndOfFile |], [| |])
+        base.Add("<", [Token.Character(Rune '<');Token.EndOfFile], [ParseError.EofBeforeTagName])
+        base.Add("<7", [Token.Character(Rune '<');Token.Character(Rune '7'); Token.EndOfFile], [ParseError.InvalidFirstCharacterOfTagName])
+        base.Add("<a>", [ Token.StartTag("a", [], false); Token.EndOfFile ], [ ])
+        base.Add("<a b>", [ Token.StartTag("a", [ { Name ="b"; Value = "" } ], false); Token.EndOfFile ], [ ])
+        base.Add("<a b=c>", [ Token.StartTag("a", [ { Name ="b"; Value = "c" } ], false); Token.EndOfFile ], [ ])
+        base.Add("<a b=c\u0000d>", [ Token.StartTag("a", [ { Name ="b"; Value = "c\uFFFDd" } ], false); Token.EndOfFile ], [ ParseError.UnexpectedNullCharacter ])
+        base.Add("<a b='c'>", [ Token.StartTag("a", [ { Name ="b"; Value = "c" } ], false); Token.EndOfFile ], [ ])
+        base.Add("<a b=\"c\">", [ Token.StartTag("a", [ { Name ="b"; Value = "c" } ], false); Token.EndOfFile ], [ ])
+        base.Add("<a =c>", [ Token.StartTag("a", [ { Name ="=c"; Value = "" } ], false); Token.EndOfFile ], [ ParseError.UnexpectedEqualsSignBeforeAttributeName ])
 
-
+        base.Add("</a>", [ Token.EndTag("a", []); Token.EndOfFile ], [ ])
+        base.Add("</a b>", [ Token.EndTag("a", [ { Name ="b"; Value = "" } ]); Token.EndOfFile ], [ ParseError.EndTagWithAttributes ])
+        base.Add("</a b=c>", [ Token.EndTag("a", [ { Name ="b"; Value = "c" } ]); Token.EndOfFile ], [ ParseError.EndTagWithAttributes ])
 
 [<Theory>]
-[<ClassData(typeof<TokenizerTheoryData>)>]
-let ``open a tag with attributes doesn't catch fire`` (raw: string, expectedTokens: Token[], expectedErrors: ParseError[]) =
-
+[<ClassData(typeof<TagData>)>]
+let ``open a tag with attributes doesn't catch fire`` (raw: string, expectedTokens: Token list, expectedErrors: ParseError list) =
 
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
@@ -40,5 +48,5 @@ let ``open a tag with attributes doesn't catch fire`` (raw: string, expectedToke
 
     tokenizer.Run()
 
-    Assert.Equal<Token>(expectedTokens, tokens)
-    Assert.Equal<ParseError>(expectedErrors, errors)
+    Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
+    Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
