@@ -1,6 +1,7 @@
 namespace Hello.Parsing
 
 open System.Text
+open System
 
 type Attribute = { Name: string; Value: string }
 
@@ -10,6 +11,7 @@ type Token =
     | Doctype of name: string option * publicId: string option * systemId: string option * forceQuirks: bool
     | EndOfFile
     | EndTag of name: string * attributes: Attribute list
+    | ProcessingInstruction of target: string * data: string
     | StartTag of name: string * attributes: Attribute list * selfClosing: bool
 
 type private AttributeBuilder =
@@ -26,6 +28,7 @@ type private TokenBuilder =
         systemId: StringBuilder option *
         forceQuirks: bool
     | EndTag of name: StringBuilder * attributes: ResizeArray<AttributeBuilder>
+    | ProcessingInstruction of target: string * data: StringBuilder
     | StartTag of name: StringBuilder * attributes: ResizeArray<AttributeBuilder> * selfClosing: bool
 
 type Step =
@@ -41,6 +44,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     let mutable characterReferenceCode = 0
 
     // Helpers
+    let convertTempBufferToAComment () =
+        currentToken <- Some(Comment(StringBuilder("?" + tempBuffer.ToString())))
+
     let reconsume state c =
         input.PushBack c
         Switch state
@@ -92,7 +98,6 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 sprintf "AppendToCommentData: Expected current token to be comment with data. Got %A" currentToken
             )
 
-
     let appendToDoctypeName (c: Rune) =
         match currentToken with
         | Some(Doctype(Some name, _, _, _)) -> name.Append c |> ignore
@@ -115,6 +120,14 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | _ ->
             invalidOp (
                 sprintf "AppendToDoctypeName: Expected current tokne to be Doctype with name, got %A" currentToken
+            )
+
+    let appendToProccessingInstructionData (c: Rune) =
+        match currentToken with
+        | Some(ProcessingInstruction(_, data)) -> data.Append c |> ignore
+        | _ ->
+            invalidOp (
+                sprintf "appendToProcessingInstructionData: Expected current token to be PI, got %A" currentToken
             )
 
     let setForceQuirks (f: bool) =
@@ -147,6 +160,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     // Emit
     let emitEof () = onToken EndOfFile
+
     let emitCharacter (c: Rune) = onToken (Character c)
 
     let emitToken (t: TokenBuilder) =
@@ -156,6 +170,15 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             | None -> None
 
         let buildAttributes (attributes: ResizeArray<AttributeBuilder>) : Attribute list =
+
+            let hasDuplicates =
+                attributes
+                |> Seq.countBy (fun a -> a.Name.ToString())
+                |> Seq.exists (fun (_, count) -> count > 1)
+
+            if hasDuplicates then
+                onError DuplicateAttribute
+
             attributes
             |> Seq.map (fun a ->
                 {
@@ -177,6 +200,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 onError ParseError.EndTagWithAttributes
 
             onToken (Token.EndTag(name.ToString(), buildAttributes attributes))
+        | ProcessingInstruction(target, name) -> onToken (Token.ProcessingInstruction(target, name.ToString()))
 
     let emitCurrentToken () =
         match currentToken with
@@ -432,7 +456,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             emitEof ()
             Done
         | Codepoint c ->
-            onError UnexpectedCharacterInAttributeName
+            onError MissingWhitespaceBetweenAttributes
             reconsume BeforeAttributeNameState c
 
     and SelfClosingStartTagState () : Step =
@@ -467,14 +491,14 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Stay
 
     and MarkupDeclarationOpenState () : Step =
-        if input.Match "--" then
+        if input.Match("--", false) then
             currentToken <- Some(Comment(StringBuilder()))
             Switch CommentStartState
-        elif input.Match("DOCTYPE", true) then
+        elif input.Match("DOCTYPE", false) then
             Switch DoctypeState
-        elif input.Match "[CDATA[" then
+        elif input.Match("[CDATA[", true) then
             // Need to reach into the parser to get adjusted current node
-            onError CDATAInHtmlContent
+            onError CdataInHtmlContent
             Switch BogusCommentState
         else
             onError IncorrectlyOpenedComment
@@ -607,7 +631,79 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             reconsume CommentState c
 
     and ProcessingInstructionOpenState () : Step =
-        failwith "ProcessingInstructionOpenState Not Implemented"
+        match input.Next() with
+        | Matches Codepoint.IsAsciiAlpha c
+        | IsAny [ Codepoint.LowLine ] c -> reconsume ProcessInstructionTargetState c
+        | EOF ->
+            onError EofInProcessingInstruction
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError InvalidFirstCharacterOfProcessingInstructionTarget
+            convertTempBufferToAComment ()
+            reconsume BogusCommentState c
+
+    and ProcessInstructionTargetState () =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiWhitespace c
+        | IsAny [ Codepoint.QuestionMark; Codepoint.GreaterThanSign ] c ->
+            let target = tempBuffer.ToString()
+
+            if
+                target.Equals("xml", StringComparison.OrdinalIgnoreCase)
+                || target.Equals("xml-stylesheet", StringComparison.OrdinalIgnoreCase)
+            then
+                onError DisallowedProcessingInstructionTarget
+                convertTempBufferToAComment ()
+                reconsume BogusCommentState c
+            else
+                currentToken <- Some(ProcessingInstruction(target, StringBuilder()))
+                reconsume AfterProcessingInstructionTargetState c
+        | Matches Codepoint.IsAsciiAlphanumeric c
+        | IsAny [ Codepoint.HyphenMinus; Codepoint.LowLine ] c ->
+            tempBuffer.Append c |> ignore
+            Stay
+        | EOF ->
+            onError EofInProcessingInstruction
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError InvalidProcessingInstructionTarget
+            convertTempBufferToAComment ()
+            reconsume BogusCommentState c
+
+    and AfterProcessingInstructionTargetState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
+        | item -> reconsumeItem ProcessingInstructionDataState item
+
+
+    and ProcessingInstructionDataState () =
+        match input.Next() with
+        | Is Codepoint.QuestionMark -> Switch ProcessingInstructionQuestionableState
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInProcessingInstruction
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToProccessingInstructionData c
+            Stay
+
+    and ProcessingInstructionQuestionableState () =
+        match input.Next() with
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInProcessingInstruction
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToProccessingInstructionData Codepoint.QuestionMark
+            reconsume ProcessingInstructionDataState c
 
     and DoctypeState () =
         match input.Next() with
@@ -627,9 +723,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Matches Codepoint.IsAsciiUpperAlpha c ->
-            let name = StringBuilder()
-            name.Append(Rune(c.Value + 0x20)) |> ignore
-            currentToken <- Some(Doctype(Some name, None, None, false))
+            currentToken <- Some(Doctype(Some(StringBuilder().Append(Rune(c.Value + 0x20))), None, None, false))
+            Switch DoctypeNameState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            currentToken <- Some(Doctype(Some(StringBuilder().Append Codepoint.ReplacementChar), None, None, false))
             Switch DoctypeNameState
         | Is Codepoint.GreaterThanSign ->
             onError MissingDoctypeName
@@ -1088,8 +1186,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         if characterReferenceCode = 0x00 then
             onError NullCharacterReference
             characterReferenceCode <- Codepoint.ReplacementChar.Value
-        elif characterReferenceCode > 0x10FFFF then
-            onError CharacterReferenceOutsidUnicodeRange
+        elif characterReferenceCode < 0 || characterReferenceCode > 0x10FFFF then
+            onError CharacterReferenceOutsideUnicodeRange
             characterReferenceCode <- Codepoint.ReplacementChar.Value
         elif Codepoint.IsSurrogate characterReferenceCode then
             onError SurrogateCharacterReference
@@ -1097,7 +1195,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         elif Codepoint.IsNonCharacter(Rune characterReferenceCode) then
             onError NonCharacterCharacterReference
         elif Codepoint.IsControl(Rune characterReferenceCode) then
-            onError ControlCharacterCharacterReference
+            onError ControlCharacterReference
 
         characterReferenceCode <- Codepoint.characterReferenceMap characterReferenceCode
 

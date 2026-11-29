@@ -5,20 +5,24 @@ type ParseError =
     | AbruptDoctypePublicIdentifier
     | AbruptDoctypeSystemIdentifier
     | AbsenceOfDigitsInNumericCharacterReference
-    | CDATAInHtmlContent
-    | CharacterReferenceOutsidUnicodeRange
-    | ControlCharacterCharacterReference
+    | CdataInHtmlContent
+    | CharacterReferenceOutsideUnicodeRange
+    | ControlCharacterReference
     | ControlCharacterInInputStream
-    | DupliateAttribute
+    | DisallowedProcessingInstructionTarget
+    | DuplicateAttribute
     | EndTagWithAttributes
     | EofBeforeTagName
     | EofInComment
     | EofInDoctype
+    | EofInProcessingInstruction
     | EofInTag
     | IncorrectlyClosedComment
     | IncorrectlyOpenedComment
     | InvalidCharacterSequenceAfterDoctypeName
+    | InvalidFirstCharacterOfProcessingInstructionTarget
     | InvalidFirstCharacterOfTagName
+    | InvalidProcessingInstructionTarget
     | MissingAttributeValue
     | MissingDoctypeName
     | MissingDoctypePublicIdentifier

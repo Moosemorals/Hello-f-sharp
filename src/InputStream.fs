@@ -75,7 +75,7 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
 
     member this.PushBack(rune: Rune) : unit = pushbackStack.Push rune
 
-    member this.Match(pattern: string, ?isCaseSensitve: bool) =
+    member this.Match(pattern: string, isCaseSensitve: bool) =
         let patternRunes = pattern.EnumerateRunes() |> List.ofSeq
         let consumed = ResizeArray<Rune>()
 
@@ -94,7 +94,7 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
                         patternRunes[i]
                             .Equals(
                                 r,
-                                if defaultArg isCaseSensitve false then
+                                if isCaseSensitve then
                                     StringComparison.Ordinal
                                 else
                                     StringComparison.OrdinalIgnoreCase

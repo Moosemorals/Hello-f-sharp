@@ -11,6 +11,7 @@ let HyphenMinus = Rune 0x2D
 let LatinSmallLetterX = Rune 'x'
 let LatinCapitalLetterX = Rune 'X'
 let LessThanSign = Rune 0x3C
+let LowLine = Rune 0x5F
 let Null = Rune 0x0
 let NumberSign = Rune 0x23
 let QuotationMark = Rune 0x22

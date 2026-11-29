@@ -98,7 +98,11 @@ type TagData() =
             [ ParseError.EndTagWithAttributes ]
         )
 
-        base.Add("<a b=c b=d>", [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ], [])
+        base.Add(
+            "<a b=c b=d>",
+            [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ],
+            [ DuplicateAttribute ]
+        )
 
         base.Add(
             "<a b=c d=e>",
@@ -139,7 +143,7 @@ type TagData() =
 
         base.Add(
             "&QUOTX",
-            [ Token.Character(Rune '"'); Token.Character(Rune 'X'); Token.EndOfFile ],
+            [ Character(Rune '"'); Character(Rune 'X'); EndOfFile ],
             [ MissingSemicolonAfterCharacterReference ]
         )
 
@@ -175,36 +179,15 @@ let ``open a tag with attributes doesn't catch fire``
     Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
     Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
 
-
-
-
-(*
-{"description":"<!----!a-->",
-"input":"<!----!a-->",
-"output":[["Comment", "--!a"]]},
-
-DataState <
-StartTagState !
-MarkupDelcarationState --
-CommentStartState - []
-CommentStartDashState - []
-CommentEndState ! []
-commentEndBangState  [--!]
-commentState a [--!a]
-commentState - [--!a]
-commentEndDashState - [--!a]
-commentEndState > [--!a]
-
-
-
- *)
 [<Fact>]
 let ``A specific test that's been isolated`` () =
-    let raw = "<!----!a-->"
+    let raw = "&#11111111111x"
 
-    let expectedTokens = [ Token.Comment("--!a"); Token.EndOfFile ]
+    let expectedTokens =
+        [ Token.Doctype(Some("\uFFFD"), None, None, false); Token.EndOfFile ]
 
-    let expectedErrors: ParseError list = []
+    let expectedErrors: ParseError list =
+        [ MissingWhitespaceBeforeDoctypeName; UnexpectedNullCharacter; EofInDoctype ]
 
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
