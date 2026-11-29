@@ -45,6 +45,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         input.PushBack c
         Switch state
 
+    let reconsumeItem state c =
+        match c with
+        | EOF -> ()
+        | Codepoint r -> input.PushBack r
+
+        Switch state
+
     let digitFrom (baseChar: char) (c: Rune) = c.Value - int baseChar
 
     let startNewattribute () =
@@ -442,6 +449,23 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedSolidusInTag
             reconsume BeforeAttributeNameState c
 
+    and BogusCommentState () : Step =
+        match input.Next() with
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToCommentData Codepoint.ReplacementChar
+            Stay
+        | Codepoint c ->
+            appendToCommentData c
+            Stay
+
     and MarkupDeclarationOpenState () : Step =
         if input.Match "--" then
             currentToken <- Some(Comment(StringBuilder()))
@@ -509,14 +533,81 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.LessThanSign ->
             appendToCommentData Codepoint.LessThanSign
             Stay
-        | EOF -> Switch CommentState
-        | Codepoint c -> reconsume CommentState c
+        | item -> reconsumeItem CommentState item
+
+    and CommentLessThanSignBangState () =
+        match input.Next() with
+        | Is Codepoint.HyphenMinus -> Switch CommentLessThanSignBangDashState
+        | item -> reconsumeItem CommentState item
+
+    and CommentLessThanSignBangDashState () =
+        match input.Next() with
+        | Is Codepoint.HyphenMinus -> Switch CommentLessThanSignBangDashDashState
+        | item -> reconsumeItem CommentEndDashState item
+
+    and CommentLessThanSignBangDashDashState () =
+        match input.Next() with
+        | Is Codepoint.GreaterThanSign -> reconsume CommentEndState Codepoint.GreaterThanSign
+        | EOF -> Switch CommentEndState
+        | Codepoint c ->
+            onError NestedComment
+            reconsume CommentEndState c
+
+    and CommentEndDashState () =
+        match input.Next() with
+        | Is Codepoint.HyphenMinus -> Switch CommentEndState
+        | EOF ->
+            onError EofInComment
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToCommentData Codepoint.HyphenMinus
+            reconsume CommentState c
+
+    and CommentEndState () =
+        match input.Next() with
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | Is Codepoint.ExclamationMark -> Switch CommentEndBangState
+        | Is Codepoint.HyphenMinus ->
+            appendToCommentData Codepoint.HyphenMinus
+            Stay
+        | EOF ->
+            onError EofInComment
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToCommentData Codepoint.HyphenMinus
+            appendToCommentData Codepoint.HyphenMinus
+            reconsume CommentState c
+
+    and CommentEndBangState () =
+        match input.Next() with
+        | Is Codepoint.HyphenMinus ->
+            appendToCommentData Codepoint.HyphenMinus
+            appendToCommentData Codepoint.HyphenMinus
+            appendToCommentData Codepoint.ExclamationMark
+            Switch CommentEndDashState
+        | Is Codepoint.GreaterThanSign ->
+            onError IncorrectlyClosedComment
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInComment
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToCommentData Codepoint.HyphenMinus
+            appendToCommentData Codepoint.HyphenMinus
+            appendToCommentData Codepoint.ExclamationMark
+            reconsume CommentState c
 
     and ProcessingInstructionOpenState () : Step =
         failwith "ProcessingInstructionOpenState Not Implemented"
-
-    and BogusCommentState () : Step =
-        failwith "BogusCommentState Not Implemented"
 
     and DoctypeState () =
         match input.Next() with

@@ -176,15 +176,33 @@ let ``open a tag with attributes doesn't catch fire``
     Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
 
 
+
+
+(*
+{"description":"<!----!a-->",
+"input":"<!----!a-->",
+"output":[["Comment", "--!a"]]},
+
+DataState <
+StartTagState !
+MarkupDelcarationState --
+CommentStartState - []
+CommentStartDashState - []
+CommentEndState ! []
+commentEndBangState  [--!]
+commentState a [--!a]
+commentState - [--!a]
+commentEndDashState - [--!a]
+commentEndState > [--!a]
+
+
+
+ *)
 [<Fact>]
 let ``A specific test that's been isolated`` () =
-    let raw = "<a b=&quo>"
+    let raw = "<!----!a-->"
 
-    let expectedTokens =
-        [
-            Token.StartTag("a", [ { Name = "b"; Value = "&quo" } ], false)
-            Token.EndOfFile
-        ]
+    let expectedTokens = [ Token.Comment("--!a"); Token.EndOfFile ]
 
     let expectedErrors: ParseError list = []
 

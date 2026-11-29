@@ -15,6 +15,7 @@ type ParseError =
     | EofInComment
     | EofInDoctype
     | EofInTag
+    | IncorrectlyClosedComment
     | IncorrectlyOpenedComment
     | InvalidCharacterSequenceAfterDoctypeName
     | InvalidFirstCharacterOfTagName
@@ -31,6 +32,7 @@ type ParseError =
     | MissingWhitespaceBeforeDoctypeName
     | MissingWhitespaceBetweenAttributes
     | MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
+    | NestedComment
     | NonCharacterCharacterReference
     | NonCharacterInInputStream
     | NullCharacterReference
