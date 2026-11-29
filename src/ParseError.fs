@@ -24,3 +24,4 @@ type ParseError =
     | UnexpectedEqualsSignBeforeAttributeName
     | UnexpectedNullCharacter
     | UnexpectedSolidusInTag
+    | UnknownNamedCharacterReference

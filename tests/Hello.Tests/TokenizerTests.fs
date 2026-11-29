@@ -104,14 +104,78 @@ type TagData() =
         base.Add("&#x4a;", [ Token.Character(Rune 0x4a); Token.EndOfFile ], [])
         base.Add("&#x4A;", [ Token.Character(Rune 0x4a); Token.EndOfFile ], [])
         base.Add("&quot;", [ Token.Character(Rune '"'); Token.EndOfFile ], [])
-        base.Add("&quot", [ Token.Character(Rune '"'); Token.EndOfFile ], [])
-        base.Add("&QUOT", [ Token.Character(Rune '"'); Token.EndOfFile ], [])
+        base.Add("&quot", [ Token.Character(Rune '"'); Token.EndOfFile ], [ MissingSemicolonAfterCharacterReference ])
+        base.Add("&QUOT", [ Token.Character(Rune '"'); Token.EndOfFile ], [ MissingSemicolonAfterCharacterReference ])
+
+        base.Add(
+            "<a b=&quot;>",
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "\"" } ], false)
+                Token.EndOfFile
+            ],
+            []
+        )
+
+        base.Add(
+            "<a b=&quo>",
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "&quo" } ], false)
+                Token.EndOfFile
+            ],
+            []
+        )
+
+
+        base.Add(
+            "&QUOTX",
+            [ Token.Character(Rune '"'); Token.Character(Rune 'X'); Token.EndOfFile ],
+            [ MissingSemicolonAfterCharacterReference ]
+        )
+
+        base.Add("&Q", [ Token.Character(Rune '&'); Token.Character(Rune 'Q'); Token.EndOfFile ], [])
+
+        base.Add(
+            "&Q;",
+            [
+                Token.Character(Rune '&')
+                Token.Character(Rune 'Q')
+                Token.Character(Rune ';')
+                Token.EndOfFile
+            ],
+            [ UnknownNamedCharacterReference ]
+        )
 
 [<Theory>]
 [<ClassData(typeof<TagData>)>]
 let ``open a tag with attributes doesn't catch fire``
     (raw: string, expectedTokens: Token list, expectedErrors: ParseError list)
     =
+
+    let errors = ResizeArray<ParseError>()
+    let tokens = ResizeArray<Token>()
+
+    use input =
+        new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
+
+    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+
+    tokenizer.Run()
+
+    Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
+    Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
+
+
+[<Fact>]
+let ``A specific test that's been isolated`` () =
+    let raw = "<a b=&quo>"
+
+    let expectedTokens =
+        [
+            Token.StartTag("a", [ { Name = "b"; Value = "&quo" } ], false)
+            Token.EndOfFile
+        ]
+
+    let expectedErrors: ParseError list = []
 
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()

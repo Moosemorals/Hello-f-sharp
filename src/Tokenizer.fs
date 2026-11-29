@@ -405,45 +405,49 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Switch resume
 
     and NamedCharacterReferenceState resume emit inAttribute () : Step =
-        let next = input.Next()
 
-        match next with
-        | Codepoint c -> tempBuffer.Append c |> ignore
-        | _ -> ()
+        let bestMatch, buff = Entities.matchEntity input
+        tempBuffer.Append buff |> ignore
 
-        match Entities.prefixCount (tempBuffer.ToString()) with
-        | 0 ->
-            flushCodepointsConsumedAsCharacterReferences emit
-            Switch AmbiguousAmpersandState
-        | 1 ->
-            let hasSemi = tempBuffer[tempBuffer.Length - 1] = ';'
-            let replacement = Entities.replace (tempBuffer.ToString())
+        match bestMatch with
+        | Some e ->
+            let wasSemi = e.Name.EndsWith(';')
 
-            if
-                inAttribute
-                && not hasSemi
-                && match input.Peek() with
-                   | Is Codepoint.EqualsSign
-                   | Matches Codepoint.IsAsciiAlphanumeric _ -> true
-                   | _ -> false
-            then
+            let nextIsAttributeValue =
+                match input.Peek() with
+                | Is Codepoint.EqualsSign
+                | Matches Codepoint.IsAsciiAlphanumeric _ -> true
+                | _ -> false
+
+            if inAttribute && not wasSemi && nextIsAttributeValue then
                 flushCodepointsConsumedAsCharacterReferences emit
-                Switch resume
             else
-                if not hasSemi then
+                if not wasSemi then
                     onError MissingSemicolonAfterCharacterReference
 
                 tempBuffer.Clear() |> ignore
-                tempBuffer.Append replacement |> ignore
+                tempBuffer.Append e.Replacement |> ignore
                 flushCodepointsConsumedAsCharacterReferences emit
-                Switch resume
-        | _ -> // keep looking
-            match next with
-            | EOF -> Switch resume
-            | _ -> Stay
 
-    and AmbiguousAmpersandState () =
-        failwith "AmbiguousAmpersandState not implemenetd"
+            Switch resume
+        | None ->
+            flushCodepointsConsumedAsCharacterReferences emit
+            Switch(AmbiguousAmpersandState resume emit)
+
+    and AmbiguousAmpersandState resume emit () =
+        match input.Next() with
+        | Matches Codepoint.IsAsciiAlphanumeric c ->
+            emit c
+            Stay
+        | Is Codepoint.Semicolon ->
+            onError UnknownNamedCharacterReference
+            input.PushBack Codepoint.Semicolon
+            Switch resume
+        | EOF -> Switch resume
+        | Codepoint c ->
+            input.PushBack c
+            Switch resume
+
 
     and NumericCharacterReferenceState resume emit () : Step =
         characterReferenceCode <- 0
@@ -514,7 +518,6 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingSemicolonAfterCharacterReference
             input.PushBack c
             Switch(NumericCharacterReferenceEndState resume emit)
-
 
     and NumericCharacterReferenceEndState resume emit () =
         if characterReferenceCode = 0x00 then
