@@ -79,7 +79,23 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let appendToDoctypeName (c: Rune) =
         match currentToken with
-        | Some(Doctype(Some(name), _, _, _)) -> name.Append c |> ignore
+        | Some(Doctype(Some name, _, _, _)) -> name.Append c |> ignore
+        | _ ->
+            invalidOp (
+                sprintf "AppendToDoctypeName: Expected current tokne to be Doctype with name, got %A" currentToken
+            )
+
+    let appendToDoctypePublicIdentifier (c: Rune) =
+        match currentToken with
+        | Some(Doctype(_, Some publicId, _, _)) -> publicId.Append c |> ignore
+        | _ ->
+            invalidOp (
+                sprintf "AppendToDoctypeName: Expected current tokne to be Doctype with name, got %A" currentToken
+            )
+
+    let appendToDoctypeSystemIdentifier (c: Rune) =
+        match currentToken with
+        | Some(Doctype(_, _, Some systemId, _)) -> systemId.Append c |> ignore
         | _ ->
             invalidOp (
                 sprintf "AppendToDoctypeName: Expected current tokne to be Doctype with name, got %A" currentToken
@@ -87,14 +103,25 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let setForceQuirks (f: bool) =
         match currentToken with
-        | Some(Doctype(name, publicId, systemId, _)) ->
-            currentToken <- Some(Doctype(name, publicId, systemId, f))
+        | Some(Doctype(name, publicId, systemId, _)) -> currentToken <- Some(Doctype(name, publicId, systemId, f))
         | _ ->
             invalidOp (
                 sprintf "AppendToDoctypeName: Expected current tokne to be Doctype with name, got %A" currentToken
             )
 
+    let setDoctypePublicIdentifier (p: string) =
+        match currentToken with
+        | Some(Doctype(name, _, systemId, forceQuirks)) ->
+            currentToken <- Some(Doctype(name, Some(StringBuilder p), systemId, forceQuirks))
+        | _ ->
+            invalidOp (sprintf "setDoctypePublicIdentifier: Expected current token to be doctype, got %A" currentToken)
 
+    let setDoctypeSystemIdentifier (p: string) =
+        match currentToken with
+        | Some(Doctype(name, publicId, _, forceQuirks)) ->
+            currentToken <- Some(Doctype(name, publicId, Some(StringBuilder p), forceQuirks))
+        | _ ->
+            invalidOp (sprintf "setDoctypePublicIdentifier: Expected current token to be doctype, got %A" currentToken)
 
     let setSelfClosing () =
         match currentToken with
@@ -136,6 +163,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onToken (Token.EndTag(name.ToString(), buildAttributes attributes))
 
 
+    let emitCurrentToken () =
+        match currentToken with
+        | Some token -> emitToken token
+        | None -> invalidOp "Someone tried to emit a token when there is no token"
+
     let flushCodepointsConsumedAsCharacterReferences (emit: Rune -> unit) =
         for r in tempBuffer.ToString().EnumerateRunes() do
             emit r
@@ -154,6 +186,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     let (|Matches|_|) predicate item =
         match item with
         | Codepoint c when predicate c -> Some c
+        | _ -> None
+
+    let (|Consume|_|) predicate item =
+        match item with
+        | Codepoint c when predicate c -> Some()
         | _ -> None
 
     // States
@@ -223,10 +260,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 )
 
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Switch BeforeAttributeNameState
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.GreaterThanSign ->
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | Matches Codepoint.IsAsciiUpperAlpha c ->
             appendCharToTagName (Rune(c.Value + 0x20))
@@ -245,7 +282,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and BeforeAttributeNameState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Switch BeforeAttributeNameState
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
         | EOF -> Switch AfterAttributeNameState
         | Is Codepoint.EqualsSign ->
@@ -280,11 +317,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and AfterAttributeNameState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Stay
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.EqualsSign -> Switch BeforeAttributeValueState
         | Is Codepoint.GreaterThanSign ->
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | EOF ->
             onError EofInTag
@@ -296,12 +333,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and BeforeAttributeValueState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Stay
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Is Codepoint.QuotationMark -> Switch AttributeValueDoubleQuotedState
         | Is Codepoint.Apostrophe -> Switch AttributeValueSingleQuotedState
         | Is Codepoint.GreaterThanSign ->
             onError MissingAttributeValue
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | EOF -> Switch AttributeValueUnquotedState
         | Codepoint c -> reconsume AttributeValueUnquotedState c
@@ -342,11 +379,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and AttributeValueUnquotedState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Switch BeforeAttributeNameState
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | Is Codepoint.Ampersand ->
             Switch(CharacterReferenceState AttributeValueUnquotedState appendToAttributeValue true)
         | Is Codepoint.GreaterThanSign ->
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | Is Codepoint.Null ->
             onError UnexpectedNullCharacter
@@ -370,10 +407,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and AfterAttributeValueQuotedState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Switch BeforeAttributeNameState
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.GreaterThanSign ->
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | EOF ->
             onError EofInTag
@@ -387,7 +424,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Is Codepoint.GreaterThanSign ->
             setSelfClosing ()
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | EOF ->
             onError EofInTag
@@ -423,12 +460,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and DoctypeState () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Switch BeforeDoctypeNameState
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypeNameState
         | Is Codepoint.GreaterThanSign -> reconsume BeforeDoctypeNameState Codepoint.GreaterThanSign
         | EOF ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, false))
-            emitToken currentToken.Value
+            emitCurrentToken ()
             emitEof ()
             Done
         | Codepoint c ->
@@ -437,7 +474,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and BeforeDoctypeNameState () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Stay
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Matches Codepoint.IsAsciiUpperAlpha c ->
             let name = StringBuilder()
             name.Append(Rune(c.Value + 0x20)) |> ignore
@@ -446,12 +483,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             onError MissingDoctypeName
             currentToken <- Some(Doctype(None, None, None, true))
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | EOF ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, true))
-            emitToken currentToken.Value
+            emitCurrentToken ()
             emitEof ()
             Done
         | Codepoint c ->
@@ -462,9 +499,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and DoctypeNameState () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Switch AfterDoctypeNameState
+        | Consume Codepoint.IsAsciiWhitespace -> Switch AfterDoctypeNameState
         | Is Codepoint.GreaterThanSign ->
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | Matches Codepoint.IsAsciiUpperAlpha c ->
             appendToDoctypeName (Rune(c.Value + 0x20))
@@ -476,7 +513,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | EOF ->
             onError EofInDoctype
             setForceQuirks true
-            emitToken currentToken.Value
+            emitCurrentToken ()
             emitEof ()
             Done
         | Codepoint c ->
@@ -485,23 +522,298 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     and AfterDoctypeNameState () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace _ -> Stay
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Is Codepoint.GreaterThanSign ->
-            emitToken currentToken.Value
+            emitCurrentToken ()
             Switch DataState
         | EOF ->
             onError EofInDoctype
             setForceQuirks true
-            emitToken currentToken.Value
+            emitCurrentToken ()
             emitEof ()
             Done
         | Codepoint c ->
-            if input.Match("PUBLIC", false) then Switch AfterDoctypePublicState
-            elif input.Match("SYSTEM", false) then Switch AfterDoctypeSystemState
-            else 
-                onError InvalidCharacterSequenceAfterDoctypeName    
+            input.PushBack c
+
+            if input.Match("PUBLIC", false) then
+                Switch AfterDoctypePublicKeywordState
+            elif input.Match("SYSTEM", false) then
+                Switch AfterDoctypeSystemKeywordState
+            else
+                onError InvalidCharacterSequenceAfterDoctypeName
                 setForceQuirks true
-                reconsume BogusDoctypeState c
+                Switch BogusDoctypeState
+
+    and AfterDoctypePublicKeywordState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypePublicIdentifierState
+        | Is Codepoint.QuotationMark ->
+            onError MissingWhitespaceAfterDoctypePublicKeyword
+            setDoctypePublicIdentifier ""
+            Switch DoctypePublicIdentifierDoubleQuotedState
+        | Is Codepoint.Apostrophe ->
+            onError MissingWhitespaceAfterDoctypePublicKeyword
+            setDoctypePublicIdentifier ""
+            Switch DoctypePublicIdentifierSingleQuotedState
+        | Is Codepoint.GreaterThanSign ->
+            onError MissingDoctypePublicIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError MissingQuoteBeforeDoctypePublicIdentifier
+            setForceQuirks true
+            reconsume BogusDoctypeState c
+
+    and BeforeDoctypePublicIdentifierState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
+        | Is Codepoint.QuotationMark ->
+            setDoctypePublicIdentifier ""
+            Switch DoctypePublicIdentifierDoubleQuotedState
+        | Is Codepoint.Apostrophe ->
+            setDoctypePublicIdentifier ""
+            Switch DoctypePublicIdentifierSingleQuotedState
+
+        | Is Codepoint.GreaterThanSign ->
+            onError MissingDoctypePublicIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError MissingQuoteBeforeDoctypePublicIdentifier
+            reconsume BogusDoctypeState c
+
+    and DoctypePublicIdentifierDoubleQuotedState () =
+        match input.Next() with
+        | Is Codepoint.QuotationMark -> Switch AfterDoctypePublicIdentifierState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToDoctypePublicIdentifier Codepoint.ReplacementChar
+            Stay
+        | Is Codepoint.GreaterThanSign ->
+            onError AbruptDoctypePublicIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToDoctypePublicIdentifier c
+            Stay
+
+    and DoctypePublicIdentifierSingleQuotedState () =
+        match input.Next() with
+        | Is Codepoint.Apostrophe -> Switch AfterDoctypePublicIdentifierState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToDoctypePublicIdentifier Codepoint.ReplacementChar
+            Stay
+        | Is Codepoint.GreaterThanSign ->
+            onError AbruptDoctypePublicIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToDoctypePublicIdentifier c
+            Stay
+
+    and AfterDoctypePublicIdentifierState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BetweenDoctypePublicAndSystemIdentifiersState
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | Is Codepoint.QuotationMark ->
+            onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierDobuleQuotedState
+        | Is Codepoint.Apostrophe ->
+            onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierSingleQuotedState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError MissingQuoteBeforeDoctypeSystemIdentifier
+            setForceQuirks true
+            reconsume BogusDoctypeState c
+
+    and BetweenDoctypePublicAndSystemIdentifiersState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | Is Codepoint.QuotationMark ->
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierDobuleQuotedState
+        | Is Codepoint.Apostrophe ->
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierSingleQuotedState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError MissingQuoteBeforeDoctypeSystemIdentifier
+            setForceQuirks true
+            reconsume BogusDoctypeState c
+
+    and AfterDoctypeSystemKeywordState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypeSystemIdentifierState
+        | Is Codepoint.QuotationMark ->
+            onError MissingWhitespaceAfterDoctypeSystemKeyword
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierDobuleQuotedState
+        | Is Codepoint.Apostrophe ->
+            onError MissingWhitespaceAfterDoctypeSystemKeyword
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierSingleQuotedState
+        | Is Codepoint.GreaterThanSign ->
+            onError MissingDoctypeSystemIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError MissingQuoteBeforeDoctypeSystemIdentifier
+            setForceQuirks true
+            reconsume BogusDoctypeState c
+
+    and BeforeDoctypeSystemIdentifierState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
+        | Is Codepoint.QuotationMark ->
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierDobuleQuotedState
+        | Is Codepoint.Apostrophe ->
+            setDoctypeSystemIdentifier ""
+            Switch DoctypeSystemIdentifierSingleQuotedState
+        | Is Codepoint.GreaterThanSign ->
+            onError MissingDoctypeSystemIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError MissingQuoteBeforeDoctypeSystemIdentifier
+            setForceQuirks true
+            reconsume BogusDoctypeState c
+
+    and DoctypeSystemIdentifierDobuleQuotedState () =
+        match input.Next() with
+        | Is Codepoint.QuotationMark -> Switch AfterDoctypeSystemIdentifierState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToDoctypeSystemIdentifier Codepoint.ReplacementChar
+            Stay
+        | Is Codepoint.GreaterThanSign ->
+            onError AbruptDoctypeSystemIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToDoctypeSystemIdentifier c
+            Stay
+
+    and DoctypeSystemIdentifierSingleQuotedState () =
+        match input.Next() with
+        | Is Codepoint.Apostrophe -> Switch AfterDoctypeSystemIdentifierState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToDoctypeSystemIdentifier Codepoint.ReplacementChar
+            Stay
+        | Is Codepoint.GreaterThanSign ->
+            onError AbruptDoctypeSystemIdentifier
+            setForceQuirks true
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToDoctypeSystemIdentifier c
+            Stay
+
+
+    and AfterDoctypeSystemIdentifierState () =
+        match input.Next() with
+        | Consume Codepoint.IsAsciiWhitespace -> Stay
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInDoctype
+            setForceQuirks true
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            onError UnexpectedCharacterAfterDoctypeSystemIdentifier
+            reconsume BogusDoctypeState c
+
+    and BogusDoctypeState () =
+        match input.Next() with
+        | Is Codepoint.GreaterThanSign ->
+            emitCurrentToken ()
+            Switch DataState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            Stay
+        | EOF ->
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | _ -> Stay
 
 
     and CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
@@ -532,7 +844,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             let nextIsAttributeValue =
                 match input.Peek() with
                 | Is Codepoint.EqualsSign
-                | Matches Codepoint.IsAsciiAlphanumeric _ -> true
+                | Consume Codepoint.IsAsciiAlphanumeric -> true
                 | _ -> false
 
             if inAttribute && not wasSemi && nextIsAttributeValue then

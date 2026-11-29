@@ -98,15 +98,14 @@ type TagData() =
             [ ParseError.EndTagWithAttributes ]
         )
 
-        base.Add(
-            "<a b=c b=d>",
-            [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ],
-            []
-        )
+        base.Add("<a b=c b=d>", [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ], [])
 
         base.Add(
             "<a b=c d=e>",
-            [ Token.StartTag("a", [ { Name = "b"; Value = "c" };  { Name = "d"; Value = "e" }  ], false); Token.EndOfFile ],
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "c" }; { Name = "d"; Value = "e" } ], false)
+                Token.EndOfFile
+            ],
             []
         )
 

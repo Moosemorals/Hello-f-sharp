@@ -1,6 +1,8 @@
 namespace Hello.Parsing
 
 type ParseError =
+    | AbruptDoctypePublicIdentifier
+    | AbruptDoctypeSystemIdentifier
     | AbsenceOfDigitsInNumericCharacterReference
     | CDATAInHtmlContent
     | CharacterReferenceOutsidUnicodeRange
@@ -12,18 +14,27 @@ type ParseError =
     | EofInDoctype
     | EofInTag
     | IncorrectlyOpenedComment
+    | InvalidCharacterSequenceAfterDoctypeName
     | InvalidFirstCharacterOfTagName
     | MissingAttributeValue
     | MissingDoctypeName
+    | MissingDoctypePublicIdentifier
+    | MissingDoctypeSystemIdentifier
     | MissingEndTagName
+    | MissingQuoteBeforeDoctypePublicIdentifier
+    | MissingQuoteBeforeDoctypeSystemIdentifier
     | MissingSemicolonAfterCharacterReference
+    | MissingWhitespaceAfterDoctypePublicKeyword
+    | MissingWhitespaceAfterDoctypeSystemKeyword
     | MissingWhitespaceBeforeDoctypeName
     | MissingWhitespaceBetweenAttributes
+    | MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
     | NonCharacterCharacterReference
     | NonCharacterInInputStream
     | NullCharacterReference
     | SurrogateCharacterReference
     | SurrogateInInputStream
+    | UnexpectedCharacterAfterDoctypeSystemIdentifier
     | UnexpectedCharacterInAttributeName
     | UnexpectedCharacterInUnquotedAttributeValue
     | UnexpectedEqualsSignBeforeAttributeName
