@@ -1,6 +1,7 @@
 namespace Hello.Parsing
 
 type ParseError =
+    | AbruptClosingOfEmptyComment
     | AbruptDoctypePublicIdentifier
     | AbruptDoctypeSystemIdentifier
     | AbsenceOfDigitsInNumericCharacterReference
@@ -11,6 +12,7 @@ type ParseError =
     | DupliateAttribute
     | EndTagWithAttributes
     | EofBeforeTagName
+    | EofInComment
     | EofInDoctype
     | EofInTag
     | IncorrectlyOpenedComment

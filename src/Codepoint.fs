@@ -7,6 +7,7 @@ let EqualsSign = Rune 0x3D
 let ExclamationMark = Rune 0x21
 let GraveAccent = Rune 0x60
 let GreaterThanSign = Rune 0x3E
+let HyphenMinus = Rune 0x2D
 let LatinSmallLetterX = Rune 'x'
 let LatinCapitalLetterX = Rune 'X'
 let LessThanSign = Rune 0x3C

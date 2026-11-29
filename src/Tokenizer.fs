@@ -77,6 +77,15 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 sprintf "AttributeNameState: Expected current token to be StartTag with attribute, Got %A" currentToken
             )
 
+    let appendToCommentData (c: Rune) =
+        match currentToken with
+        | Some(Comment(data)) -> data.Append c |> ignore
+        | _ ->
+            invalidOp (
+                sprintf "AppendToCommentData: Expected current token to be comment with data. Got %A" currentToken
+            )
+
+
     let appendToDoctypeName (c: Rune) =
         match currentToken with
         | Some(Doctype(Some name, _, _, _)) -> name.Append c |> ignore
@@ -161,7 +170,6 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 onError ParseError.EndTagWithAttributes
 
             onToken (Token.EndTag(name.ToString(), buildAttributes attributes))
-
 
     let emitCurrentToken () =
         match currentToken with
@@ -450,7 +458,59 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Switch BogusCommentState
 
     and CommentStartState () =
-        failwith "CommentStartState not implemented"
+        match input.Next() with
+        | Is Codepoint.HyphenMinus -> Switch CommentStartDashState
+        | Is Codepoint.GreaterThanSign ->
+            onError AbruptClosingOfEmptyComment
+            emitCurrentToken ()
+            Switch DataState
+        | EOF -> Switch CommentState
+        | Codepoint c -> reconsume CommentState c
+
+    and CommentStartDashState () =
+        match input.Next() with
+        | Is Codepoint.HyphenMinus -> Switch CommentEndState
+        | Is Codepoint.GreaterThanSign ->
+            onError AbruptClosingOfEmptyComment
+            emitCurrentToken ()
+            Switch DataState
+        | EOF ->
+            onError EofInComment
+            emitCurrentToken ()
+            Switch DataState
+        | Codepoint c ->
+            appendToCommentData Codepoint.HyphenMinus
+            reconsume CommentState c
+
+    and CommentState () =
+        match input.Next() with
+        | Is Codepoint.LessThanSign ->
+            appendToCommentData Codepoint.LessThanSign
+            Switch CommentLessThanSignState
+        | Is Codepoint.HyphenMinus -> Switch CommentEndDashState
+        | Is Codepoint.Null ->
+            onError UnexpectedNullCharacter
+            appendToCommentData Codepoint.ReplacementChar
+            Stay
+        | EOF ->
+            onError EofInComment
+            emitCurrentToken ()
+            emitEof ()
+            Done
+        | Codepoint c ->
+            appendToCommentData c
+            Stay
+
+    and CommentLessThanSignState () =
+        match input.Next() with
+        | Is Codepoint.ExclamationMark ->
+            appendToCommentData Codepoint.ExclamationMark
+            Switch CommentLessThanSignBangState
+        | Is Codepoint.LessThanSign ->
+            appendToCommentData Codepoint.LessThanSign
+            Stay
+        | EOF -> Switch CommentState
+        | Codepoint c -> reconsume CommentState c
 
     and ProcessingInstructionOpenState () : Step =
         failwith "ProcessingInstructionOpenState Not Implemented"
@@ -784,7 +844,6 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToDoctypeSystemIdentifier c
             Stay
 
-
     and AfterDoctypeSystemIdentifierState () =
         match input.Next() with
         | Consume Codepoint.IsAsciiWhitespace -> Stay
@@ -814,7 +873,6 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             emitEof ()
             Done
         | _ -> Stay
-
 
     and CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
         tempBuffer.Clear() |> ignore
