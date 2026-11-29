@@ -1097,7 +1097,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         elif Codepoint.IsNonCharacter(Rune characterReferenceCode) then
             onError NonCharacterCharacterReference
         elif Codepoint.IsControl(Rune characterReferenceCode) then
-            onError ControlCharacterCharacterReference
+            onError ControlCharacterReference
 
         characterReferenceCode <- Codepoint.characterReferenceMap characterReferenceCode
 

@@ -7,7 +7,7 @@ type ParseError =
     | AbsenceOfDigitsInNumericCharacterReference
     | CDATAInHtmlContent
     | CharacterReferenceOutsidUnicodeRange
-    | ControlCharacterCharacterReference
+    | ControlCharacterReference
     | ControlCharacterInInputStream
     | DupliateAttribute
     | EndTagWithAttributes
