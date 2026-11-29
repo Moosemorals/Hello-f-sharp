@@ -2,17 +2,22 @@ namespace Hello.Parsing
 
 type ParseError =
     | AbsenceOfDigitsInNumericCharacterReference
+    | CDATAInHtmlContent
     | CharacterReferenceOutsidUnicodeRange
     | ControlCharacterCharacterReference
     | ControlCharacterInInputStream
     | DupliateAttribute
     | EndTagWithAttributes
     | EofBeforeTagName
+    | EofInDoctype
     | EofInTag
+    | IncorrectlyOpenedComment
     | InvalidFirstCharacterOfTagName
     | MissingAttributeValue
+    | MissingDoctypeName
     | MissingEndTagName
     | MissingSemicolonAfterCharacterReference
+    | MissingWhitespaceBeforeDoctypeName
     | MissingWhitespaceBetweenAttributes
     | NonCharacterCharacterReference
     | NonCharacterInInputStream

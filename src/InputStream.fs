@@ -3,6 +3,7 @@ namespace Hello.Parsing
 open System.Text
 open System.Collections.Generic
 open Hello.Parsing.Codepoint
+open System
 
 type InputItem =
     | Codepoint of Rune
@@ -73,6 +74,41 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
         | ValueNone -> EOF
 
     member this.PushBack(rune: Rune) : unit = pushbackStack.Push rune
+
+    member this.Match(pattern: string, ?isCaseSensitve: bool) =
+        let patternRunes = pattern.EnumerateRunes() |> List.ofSeq
+        let consumed = ResizeArray<Rune>()
+
+        let rec loop i =
+            if i >= pattern.Length then
+                true
+            else
+                let c = next ()
+
+                match c with
+                | ValueNone -> false
+                | ValueSome r ->
+                    consumed.Add r
+
+                    if
+                        patternRunes[i]
+                            .Equals(
+                                r,
+                                if defaultArg isCaseSensitve false then
+                                    StringComparison.Ordinal
+                                else
+                                    StringComparison.OrdinalIgnoreCase
+                            )
+                    then
+                        loop (i + 1)
+                    else
+                        for k = consumed.Count - 1 downto 0 do
+                            pushbackStack.Push consumed[k]
+
+                        false
+
+        loop 0
+
 
     interface System.IDisposable with
         member this.Dispose() = reader.Dispose()

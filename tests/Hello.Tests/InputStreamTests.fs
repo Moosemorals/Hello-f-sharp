@@ -105,3 +105,18 @@ let ``Peek works`` () =
     Assert.Equal(Codepoint(Rune 'c'), input.Next())
     Assert.Equal(EOF, input.Peek())
     Assert.Equal(EOF, input.Next())
+
+
+[<Fact>]
+let ``Match works`` () =
+    use input = streamOf "HelloWorld"
+
+    Assert.True(input.Match "Hello")
+    Assert.Equal(Codepoint(Rune 'W'), input.Next())
+
+[<Fact>]
+let ``Match correctly fails`` () =
+    use input = streamOf "Goodbye"
+
+    Assert.False(input.Match "Hello")
+    Assert.Equal(Codepoint(Rune 'G'), input.Next())

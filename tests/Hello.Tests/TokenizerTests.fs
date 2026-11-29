@@ -98,6 +98,18 @@ type TagData() =
             [ ParseError.EndTagWithAttributes ]
         )
 
+        base.Add(
+            "<a b=c b=d>",
+            [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ],
+            []
+        )
+
+        base.Add(
+            "<a b=c d=e>",
+            [ Token.StartTag("a", [ { Name = "b"; Value = "c" };  { Name = "d"; Value = "e" }  ], false); Token.EndOfFile ],
+            []
+        )
+
         // Character reference tests
         base.Add("&#65;", [ Token.Character(Rune 'A'); Token.EndOfFile ], [])
         base.Add("&#x41;", [ Token.Character(Rune 0x41); Token.EndOfFile ], [])
