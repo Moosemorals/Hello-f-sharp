@@ -1139,38 +1139,35 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             reconsumeItem (NumericCharacterReferenceEndState resume emit) item
 
     and NumericCharacterReferenceEndState resume emit () =
-        // characterReferenceCode is a bigint, to handle unlimited length
-        // numeric character references.
-        // However, we know that unicode only goes up to 0x10FFFF, which
-        // fits well inside an int. So handle out of range values here
-        // and squash characterReferenceCode down to an int.
 
-        let mutable squashed =
+        let squashed =
             if characterReferenceCode < bigint 0 || characterReferenceCode > bigint 0x10FFFF then
                 onError CharacterReferenceOutsideUnicodeRange
-                Codepoint.ReplacementChar.Value
+                Codepoint.ReplacementChar
+            elif characterReferenceCode = bigint 0 then
+                onError NullCharacterReference
+                Codepoint.ReplacementChar
+            elif Codepoint.IsSurrogate(int characterReferenceCode) then
+                onError SurrogateCharacterReference
+                Codepoint.ReplacementChar
             else
-                int characterReferenceCode
+                // We know by know that n is within unicode bounds and not a surrogate
+                // so should be safe to cast to Rune
+                let r = Rune(int characterReferenceCode)
 
-        if squashed = 0 then
-            onError NullCharacterReference
-            squashed <- Codepoint.ReplacementChar.Value
-        elif Codepoint.IsSurrogate squashed then
-            onError SurrogateCharacterReference
-            squashed <- Codepoint.ReplacementChar.Value
-        elif Codepoint.IsNonCharacter(Rune squashed) then
-            onError NonCharacterCharacterReference
-        elif
-            Codepoint.CarrigeReturn = Rune squashed
-            || Codepoint.IsControl(Rune squashed)
-               && not (Codepoint.IsAsciiWhitespace(Rune squashed))
-        then
-            onError ControlCharacterReference
+                if Codepoint.IsNonCharacter r then
+                    onError NonCharacterCharacterReference
+                elif
+                    Codepoint.CarrigeReturn = r
+                    || Codepoint.IsControl r && not (Codepoint.IsAsciiWhitespace r)
+                then
+                    onError ControlCharacterReference
 
-        squashed <- Codepoint.characterReferenceMap squashed
+                Rune(Codepoint.characterReferenceMap r.Value)
 
         tempBuffer.Clear() |> ignore
-        tempBuffer.Append(Rune squashed) |> ignore
+
+        tempBuffer.Append squashed |> ignore
 
         flushCodepointsConsumedAsCharacterReferences emit
 
