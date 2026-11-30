@@ -1042,17 +1042,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.NumberSign ->
             tempBuffer.Append Codepoint.NumberSign |> ignore
             Switch(NumericCharacterReferenceState resume emit)
-        | EOF ->
+        | item ->
             flushCodepointsConsumedAsCharacterReferences emit
-            Switch resume
-        | Codepoint c ->
-            flushCodepointsConsumedAsCharacterReferences emit
-            reconsume resume c
+            reconsumeItem resume item
 
     and NamedCharacterReferenceState resume emit inAttribute () : Step =
-
         let bestMatch, buff = Entities.matchEntity input
-        tempBuffer.Append buff |> ignore
 
         match bestMatch with
         | Some e ->
@@ -1060,22 +1055,28 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
             let nextIsAttributeValue =
                 match input.Peek() with
-                | Is Codepoint.EqualsSign
-                | Consume Codepoint.IsAsciiAlphanumeric -> true
+                | Is Codepoint.EqualsSign -> true
+                | Matches Codepoint.IsAsciiAlphanumeric c -> true
                 | _ -> false
 
             if inAttribute && not wasSemi && nextIsAttributeValue then
+                tempBuffer.Append buff |> ignore
                 flushCodepointsConsumedAsCharacterReferences emit
             else
                 if not wasSemi then
                     onError MissingSemicolonAfterCharacterReference
 
+                let nameWithoutAmpersand = e.Name[1 .. e.Name.Length - 1]
+                let trailingBuffer = buff[nameWithoutAmpersand.Length .. (buff.Length - 1)]
+
                 tempBuffer.Clear() |> ignore
                 tempBuffer.Append e.Replacement |> ignore
+                tempBuffer.Append trailingBuffer |> ignore
                 flushCodepointsConsumedAsCharacterReferences emit
 
             Switch resume
         | None ->
+            tempBuffer.Append buff |> ignore
             flushCodepointsConsumedAsCharacterReferences emit
             Switch(AmbiguousAmpersandState resume emit)
 
@@ -1087,38 +1088,28 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Semicolon ->
             onError UnknownNamedCharacterReference
             reconsume resume Codepoint.Semicolon
-        | EOF -> Switch resume
-        | Codepoint c -> reconsume resume c
+        | item -> reconsumeItem resume item
 
     and NumericCharacterReferenceState resume emit () : Step =
         characterReferenceCode <- 0I
-        tempBuffer.Clear() |> ignore
 
         match input.Next() with
         | IsAny [ Codepoint.LatinSmallLetterX; Codepoint.LatinCapitalLetterX ] c ->
             tempBuffer.Append c |> ignore
             Switch(HexadecimalCharacterReferenceStartState resume emit)
         | Matches Codepoint.IsAsciiDigit c -> reconsume (DecimalCharacterReferenceState resume emit) c
-        | EOF ->
+        | item ->
             onError AbsenceOfDigitsInNumericCharacterReference
             flushCodepointsConsumedAsCharacterReferences emit
-            Switch resume
-        | Codepoint c ->
-            onError AbsenceOfDigitsInNumericCharacterReference
-            flushCodepointsConsumedAsCharacterReferences emit
-            reconsume resume c
+            reconsumeItem resume item
 
     and HexadecimalCharacterReferenceStartState resume emit () =
         match input.Next() with
         | Matches Codepoint.IsAsciiHexDigit c -> reconsume (HexadecimalCharacterReferenceState resume emit) c
-        | EOF ->
+        | item ->
             onError AbsenceOfDigitsInNumericCharacterReference
             flushCodepointsConsumedAsCharacterReferences emit
-            Switch resume
-        | Codepoint c ->
-            onError AbsenceOfDigitsInNumericCharacterReference
-            flushCodepointsConsumedAsCharacterReferences emit
-            reconsume resume c
+            reconsumeItem resume item
 
     and HexadecimalCharacterReferenceState resume emit () =
         match input.Next() with
@@ -1132,12 +1123,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             characterReferenceCode <- characterReferenceCode * 16I + digitFrom 'a' c + 10I
             Stay
         | Is Codepoint.Semicolon -> Switch(NumericCharacterReferenceEndState resume emit)
-        | EOF ->
+        | item ->
             onError MissingSemicolonAfterCharacterReference
-            Switch(NumericCharacterReferenceEndState resume emit)
-        | Codepoint c ->
-            onError MissingSemicolonAfterCharacterReference
-            reconsume (NumericCharacterReferenceEndState resume emit) c
+            reconsumeItem (NumericCharacterReferenceEndState resume emit) item
 
     and DecimalCharacterReferenceState resume emit () =
         match input.Next() with
@@ -1145,12 +1133,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             characterReferenceCode <- characterReferenceCode * 10I + digitFrom '0' c
             Stay
         | Is Codepoint.Semicolon -> Switch(NumericCharacterReferenceEndState resume emit)
-        | EOF ->
+        | item ->
             onError MissingSemicolonAfterCharacterReference
-            Switch(NumericCharacterReferenceEndState resume emit)
-        | Codepoint c ->
-            onError MissingSemicolonAfterCharacterReference
-            reconsume (NumericCharacterReferenceEndState resume emit) c
+            reconsumeItem (NumericCharacterReferenceEndState resume emit) item
 
     and NumericCharacterReferenceEndState resume emit () =
         // characterReferenceCode is a bigint, to handle unlimited length

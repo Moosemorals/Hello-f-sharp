@@ -86,7 +86,11 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
                 let c = next ()
 
                 match c with
-                | ValueNone -> false
+                | ValueNone ->
+                    for k = consumed.Count - 1 downto 0 do
+                        pushbackStack.Push consumed[k]
+
+                    false
                 | ValueSome r ->
                     consumed.Add r
 

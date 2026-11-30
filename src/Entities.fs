@@ -2261,7 +2261,18 @@ let rec private _matchEntity
         match Map.tryFind c node.Children with
         | None ->
             input.PushBack c
-            best, buff
+
+            match best with
+            | Some e ->
+                let nameWithoutAmpersand = e.Name[1 .. e.Name.Length - 1]
+                let trailingBuffer = buff[nameWithoutAmpersand.Length .. (buff.Length - 1)]
+
+                for r in trailingBuffer.EnumerateRunes() do
+                    input.PushBack r
+
+                best, nameWithoutAmpersand
+            | None -> best, buff
+
         | Some child ->
             let best =
                 match child.Value with

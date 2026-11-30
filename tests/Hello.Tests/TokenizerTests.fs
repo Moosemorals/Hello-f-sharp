@@ -196,23 +196,22 @@ let ``open a tag with attributes doesn't catch fire``
 
 (*
 
-{"description":"Permitted slash but in close tag",
-"input":"</br/>",
-"output":[["EndTag", "br"]],
-"errors":[
-    { "code": "end-tag-with-trailing-solidus", "line": 1, "col": 6 }
-]},
-
+{"description": "Undefined named entity in a double-quoted attribute value ending in semicolon and whose name starts with a known entity name.",
+"input":"<h a=\"&noti;\">",
+"output": [["StartTag", "h", {"a": "&noti;"}]]},
 
 *)
 
+let stringToTokens (s: string) = s.EnumerateRunes() |> Seq.map Character
+
 [<Fact>]
 let ``A specific test that's been isolated`` () =
-    let raw = "</br/>"
+    let raw = "<h a=\"&noti;\""
 
-    let expectedTokens = [ Token.EndTag("br", []); Token.EndOfFile ]
+    let expectedTokens =
+        [ StartTag("h", [ { Name = "a"; Value = "&noti;" } ], false); Token.EndOfFile ]
 
-    let expectedErrors: ParseError list = [ EndTagWithTrailingSolidus ]
+    let expectedErrors: ParseError list = []
 
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
