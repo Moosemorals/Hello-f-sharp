@@ -10,7 +10,7 @@ let ``Data emits NUL then EOF and reports an unexpected null`` () =
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
     use input = new InputStream(new MemoryStream [| 0uy |], errors.Add)
-    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+    let tokenizer = Tokenizer(input, errors.Add, (fun e -> (tokens.Add e; None)))
 
     tokenizer.Run()
 
@@ -172,7 +172,7 @@ let ``open a tag with attributes doesn't catch fire``
     use input =
         new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
 
-    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+    let tokenizer = Tokenizer(input, errors.Add, (fun e -> (tokens.Add e; None)))
 
     tokenizer.Run()
 
@@ -195,7 +195,7 @@ let ``A specific test that's been isolated`` () =
     use input =
         new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
 
-    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+    let tokenizer = Tokenizer(input, errors.Add, (fun e ->( tokens.Add e; None)))
 
     tokenizer.Run()
 
