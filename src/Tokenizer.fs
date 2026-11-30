@@ -197,13 +197,16 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | StartTag(name, attributes, selfClosing) ->
             onToken (Token.StartTag(name.ToString(), buildAttributes attributes, selfClosing))
         | EndTag(name, attributes, selfClosing) ->
+            // Sigh. html5lib-tests expects the duplicate attrbute error before end tag with attributes
+            let html5LibTestWorkaround = buildAttributes attributes
+
             if attributes.Count > 0 then
-                onError ParseError.EndTagWithAttributes
+                onError EndTagWithAttributes
 
             if selfClosing then
                 onError EndTagWithTrailingSolidus
 
-            onToken (Token.EndTag(name.ToString(), buildAttributes attributes))
+            onToken (Token.EndTag(name.ToString(), html5LibTestWorkaround))
         | ProcessingInstruction(target, name) -> onToken (Token.ProcessingInstruction(target, name.ToString()))
 
     let emitCurrentToken () =
@@ -386,8 +389,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             onError MissingAttributeValue
             switchAndEmitCurrentToken DataState
-        | EOF -> Switch AttributeValueUnquotedState
-        | Codepoint c -> reconsume AttributeValueUnquotedState c
+        | item -> reconsumeItem AttributeValueUnquotedState item
 
     and AttributeValueDoubleQuotedState () : Step =
         match input.Next() with
@@ -512,8 +514,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             onError AbruptClosingOfEmptyComment
             switchAndEmitCurrentToken DataState
-        | EOF -> Switch CommentState
-        | Codepoint c -> reconsume CommentState c
+        | item -> reconsumeItem CommentState item
 
     and CommentStartDashState () =
         match input.Next() with
@@ -1159,7 +1160,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             squashed <- Codepoint.ReplacementChar.Value
         elif Codepoint.IsNonCharacter(Rune squashed) then
             onError NonCharacterCharacterReference
-        elif Codepoint.IsControl(Rune squashed) then
+        elif
+            Codepoint.CarrigeReturn = Rune squashed
+            || Codepoint.IsControl(Rune squashed)
+               && not (Codepoint.IsAsciiWhitespace(Rune squashed))
+        then
             onError ControlCharacterReference
 
         squashed <- Codepoint.characterReferenceMap squashed

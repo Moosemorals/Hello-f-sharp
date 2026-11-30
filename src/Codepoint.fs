@@ -3,6 +3,7 @@ module Hello.Parsing.Codepoint
 open System.Text
 let Ampersand = Rune 0x26
 let Apostrophe = Rune 0x27
+let CarrigeReturn = Rune 0x0D
 let EqualsSign = Rune 0x3D
 let ExclamationMark = Rune 0x21
 let GraveAccent = Rune 0x60
