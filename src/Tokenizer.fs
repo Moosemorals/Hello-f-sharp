@@ -36,7 +36,7 @@ type Step =
     | Switch of (unit -> Step)
     | Done
 
-type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -> unit) =
+type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -> (unit -> Step) option) =
 
     // locals
     let tempBuffer = StringBuilder()
@@ -159,9 +159,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             invalidOp (sprintf "SelfClosingStartTagState: Expected current token to be StartTag, Got %A" currentToken)
 
     // Emit
-    let emitEof () = onToken EndOfFile
+    let emitEof () = onToken EndOfFile |> ignore
 
-    let emitCharacter (c: Rune) = onToken (Character c)
+    let emitCharacter (c: Rune) = onToken (Character c) |> ignore
 
     let emitToken (t: TokenBuilder) =
         let stringify (sb: StringBuilder option) =
@@ -206,6 +206,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match currentToken with
         | Some token -> emitToken token
         | None -> invalidOp "Someone tried to emit a token when there is no token"
+
+    let switchAndEmitCurrentToken (next: unit -> Step) : Step =
+        match emitCurrentToken () with
+        | Some given -> Switch given
+        | None -> Switch next
 
     let flushCodepointsConsumedAsCharacterReferences (emit: Rune -> unit) =
         for r in tempBuffer.ToString().EnumerateRunes() do
@@ -302,8 +307,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.GreaterThanSign ->
-            emitCurrentToken ()
-            Switch DataState
+            switchAndEmitCurrentToken DataState
         | Matches Codepoint.IsAsciiUpperAlpha c ->
             appendCharToTagName (Rune(c.Value + 0x20))
             Stay
@@ -360,8 +364,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.EqualsSign -> Switch BeforeAttributeValueState
         | Is Codepoint.GreaterThanSign ->
-            emitCurrentToken ()
-            Switch DataState
+            switchAndEmitCurrentToken DataState
         | EOF ->
             onError EofInTag
             emitEof ()
@@ -377,8 +380,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Apostrophe -> Switch AttributeValueSingleQuotedState
         | Is Codepoint.GreaterThanSign ->
             onError MissingAttributeValue
-            emitCurrentToken ()
-            Switch DataState
+            switchAndEmitCurrentToken DataState
         | EOF -> Switch AttributeValueUnquotedState
         | Codepoint c -> reconsume AttributeValueUnquotedState c
 
@@ -422,8 +424,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Ampersand ->
             Switch(CharacterReferenceState AttributeValueUnquotedState appendToAttributeValue true)
         | Is Codepoint.GreaterThanSign ->
-            emitCurrentToken ()
-            Switch DataState
+            switchAndEmitCurrentToken DataState
         | Is Codepoint.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeValue Codepoint.ReplacementChar
@@ -1210,7 +1211,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         let rec loop state =
             match state () with
             | Stay -> loop state
-            | Switch f -> loop f
+            | Switch next -> loop next
             | Done -> ()
 
         loop (defaultArg initalstate DataState)
