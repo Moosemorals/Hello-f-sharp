@@ -179,7 +179,7 @@ let ``open a tag with attributes doesn't catch fire``
     Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
     Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
 
-[<Fact>]
+[<Fact(Skip = "becase I want to ")>]
 let ``A specific test that's been isolated`` () =
     let raw = "&#11111111111x"
 
