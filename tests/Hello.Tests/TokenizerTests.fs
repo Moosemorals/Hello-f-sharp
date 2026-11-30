@@ -10,7 +10,15 @@ let ``Data emits NUL then EOF and reports an unexpected null`` () =
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
     use input = new InputStream(new MemoryStream [| 0uy |], errors.Add)
-    let tokenizer = Tokenizer(input, errors.Add, (fun e -> (tokens.Add e; None)))
+
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
 
     tokenizer.Run()
 
@@ -172,22 +180,39 @@ let ``open a tag with attributes doesn't catch fire``
     use input =
         new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
 
-    let tokenizer = Tokenizer(input, errors.Add, (fun e -> (tokens.Add e; None)))
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
 
     tokenizer.Run()
 
     Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
     Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
 
-[<Fact(Skip = "becase I want to ")>]
+(*
+
+{"description":"Permitted slash but in close tag",
+"input":"</br/>",
+"output":[["EndTag", "br"]],
+"errors":[
+    { "code": "end-tag-with-trailing-solidus", "line": 1, "col": 6 }
+]},
+
+
+*)
+
+[<Fact>]
 let ``A specific test that's been isolated`` () =
-    let raw = "&#11111111111x"
+    let raw = "</br/>"
 
-    let expectedTokens =
-        [ Token.Doctype(Some("\uFFFD"), None, None, false); Token.EndOfFile ]
+    let expectedTokens = [ Token.EndTag("br", []); Token.EndOfFile ]
 
-    let expectedErrors: ParseError list =
-        [ MissingWhitespaceBeforeDoctypeName; UnexpectedNullCharacter; EofInDoctype ]
+    let expectedErrors: ParseError list = [ EndTagWithTrailingSolidus ]
 
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
@@ -195,7 +220,14 @@ let ``A specific test that's been isolated`` () =
     use input =
         new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
 
-    let tokenizer = Tokenizer(input, errors.Add, (fun e ->( tokens.Add e; None)))
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
 
     tokenizer.Run()
 

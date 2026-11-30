@@ -12,6 +12,7 @@ type ParseError =
     | DisallowedProcessingInstructionTarget
     | DuplicateAttribute
     | EndTagWithAttributes
+    | EndTagWithTrailingSolidus
     | EofBeforeTagName
     | EofInComment
     | EofInDoctype

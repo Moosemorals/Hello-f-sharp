@@ -13,7 +13,7 @@ type Tok =
     | Start of name: string * attributes: (string * string) list * selfClosing: bool
     | End of name: string
     | Cmt of string
-    | PI of string
+    | PI of string * string
     | Chars of string
 
 let private testsDir =
@@ -106,7 +106,7 @@ let private parseExpectedToken (e: JsonElement) =
         Start(a[1].GetString(), attributes, a.Length > 3 && a[3].GetBoolean())
     | "EndTag" -> End(a[1].GetString())
     | "Comment" -> Cmt(a[1].GetString())
-    | "ProcessingInstruction" -> PI(a[1].GetString())
+    | "ProcessingInstruction" -> PI(a[1].GetString(), "")
     | "Character" -> Chars(a[1].GetString())
     | other -> failwith $"Unknown html5lib token type '{other}'"
 
@@ -118,6 +118,7 @@ let private toTok (token: Token) =
     | EndTag(name, _) -> Some(End(name.ToString()))
     | Comment data -> Some(Cmt data)
     | Character r -> Some(Chars(r.ToString()))
+    | ProcessingInstruction(target, data) -> Some(PI(target, data))
     | EndOfFile -> None
 
 // html5lib uses the spec's kebab-case error codes; ParseError cases are their PascalCase forms.
@@ -151,7 +152,15 @@ let private run (file: string) (index: int) =
     let tokens = ResizeArray<Token>()
     let bytes = Encoding.UTF8.GetBytes(t.GetProperty("input").GetString())
     use input = new InputStream(new MemoryStream(bytes), errors.Add)
-    Tokenizer(input, errors.Add, tokens.Add).Run()
+
+    Tokenizer(
+        input,
+        errors.Add,
+        (fun e ->
+            (tokens.Add e
+             None))
+    )
+        .Run()
 
     // Word boundaries in spec codes don't always match PascalCase splits (e.g. "noncharacter" vs
     // NonCharacter), so match ignoring hyphens, then display the spec's spelling when it matches.
