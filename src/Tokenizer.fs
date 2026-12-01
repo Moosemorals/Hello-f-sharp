@@ -246,14 +246,14 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | _ -> None
 
     // States
-    let rec DataState () : Step =
+    member this.DataState () : Step =
         let emitAndContinue c =
             emitCharacter c
             Stay
 
         match input.Next() with
-        | Is Unicode.Ampersand -> Switch(CharacterReferenceState DataState emitCharacter false)
-        | Is Unicode.LessThanSign -> Switch TagOpenState
+        | Is Unicode.Ampersand -> Switch(this.CharacterReferenceState this.DataState emitCharacter false)
+        | Is Unicode.LessThanSign -> Switch this.TagOpenState
         | Is Unicode.Null ->
             onError ParseError.UnexpectedNullCharacter
             emitAndContinue Unicode.Null
@@ -262,16 +262,16 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Done
         | Some c -> emitAndContinue c
 
-    and TagOpenState () : Step =
+    member this.TagOpenState () : Step =
         match input.Next() with
-        | Is Unicode.ExclamationMark -> Switch MarkupDeclarationOpenState
-        | Is Unicode.Solidus -> Switch EndTagOpenState
+        | Is Unicode.ExclamationMark -> Switch this.MarkupDeclarationOpenState
+        | Is Unicode.Solidus -> Switch this.EndTagOpenState
         | Matches Unicode.IsAsciiAlpha c ->
             currentToken <- Some(StartTag(StringBuilder(), ResizeArray<AttributeBuilder>(), false))
-            reconsume TagNameState c
+            reconsume this.TagNameState c
         | Is Unicode.QuestionMark ->
             tempBuffer.Clear() |> ignore
-            Switch ProcessingInstructionOpenState
+            Switch this.ProcessingInstructionOpenState
         | None ->
             onError EofBeforeTagName
             emitCharacter Unicode.LessThanSign
@@ -280,16 +280,16 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError InvalidFirstCharacterOfTagName
             emitCharacter Unicode.LessThanSign
-            reconsume DataState c
+            reconsume this.DataState c
 
-    and EndTagOpenState () : Step =
+    member this.EndTagOpenState () : Step =
         match input.Next() with
         | Matches Unicode.IsAsciiAlpha c ->
             currentToken <- Some(EndTag(StringBuilder(), ResizeArray<AttributeBuilder>(), false))
-            reconsume TagNameState c
+            reconsume this.TagNameState c
         | Is Unicode.GreaterThanSign ->
             onError MissingEndTagName
-            Switch DataState
+            Switch this.DataState
         | None ->
             onError EofBeforeTagName
             emitCharacter Unicode.LessThanSign
@@ -299,9 +299,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError InvalidFirstCharacterOfTagName
             currentToken <- Some(Comment(StringBuilder()))
-            reconsume BogusCommentState c
+            reconsume this.BogusCommentState c
 
-    and TagNameState () : Step =
+    member this.TagNameState () : Step =
         let appendCharToTagName (c: Rune) =
             match currentToken with
             | Some(StartTag(name, _, _))
@@ -312,9 +312,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 )
 
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | Is Unicode.Solidus -> Switch SelfClosingStartTagState
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | Is Unicode.Solidus -> Switch this.SelfClosingStartTagState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | Matches Unicode.IsAsciiUpperAlpha c ->
             appendCharToTagName (Rune(c.Value + 0x20))
             Stay
@@ -330,26 +330,26 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendCharToTagName c
             Stay
 
-    and BeforeAttributeNameState () : Step =
+    member this.BeforeAttributeNameState () : Step =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | IsAny [ Unicode.Solidus; Unicode.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
-        | None -> Switch AfterAttributeNameState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | IsAny [ Unicode.Solidus; Unicode.GreaterThanSign ] c -> reconsume this.AfterAttributeNameState c
+        | None -> Switch this.AfterAttributeNameState
         | Is Unicode.EqualsSign ->
             onError UnexpectedEqualsSignBeforeAttributeName
             startNewattribute ()
             appendToAttributeName Unicode.EqualsSign
-            Switch AttributeNameState
+            Switch this.AttributeNameState
         | Some c ->
             startNewattribute () |> ignore
-            reconsume AttributeNameState c
+            reconsume this.AttributeNameState c
 
-    and AttributeNameState () : Step =
+    member this.AttributeNameState () : Step =
         match input.Next() with
         | Matches Unicode.IsAsciiWhitespace c
-        | IsAny [ Unicode.Solidus; Unicode.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
-        | None -> Switch AfterAttributeNameState
-        | Is Unicode.EqualsSign -> Switch BeforeAttributeValueState
+        | IsAny [ Unicode.Solidus; Unicode.GreaterThanSign ] c -> reconsume this.AfterAttributeNameState c
+        | None -> Switch this.AfterAttributeNameState
+        | Is Unicode.EqualsSign -> Switch this.BeforeAttributeValueState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeName Unicode.ReplacementChar
@@ -365,35 +365,35 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToAttributeName c
             Stay
 
-    and AfterAttributeNameState () : Step =
+    member this.AfterAttributeNameState () : Step =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
-        | Is Unicode.Solidus -> Switch SelfClosingStartTagState
-        | Is Unicode.EqualsSign -> Switch BeforeAttributeValueState
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.Solidus -> Switch this.SelfClosingStartTagState
+        | Is Unicode.EqualsSign -> Switch this.BeforeAttributeValueState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInTag
             emitEof ()
             Done
         | Some c ->
             startNewattribute () |> ignore
-            reconsume AttributeNameState c
+            reconsume this.AttributeNameState c
 
-    and BeforeAttributeValueState () : Step =
+    member this.BeforeAttributeValueState () : Step =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
-        | Is Unicode.QuotationMark -> Switch AttributeValueDoubleQuotedState
-        | Is Unicode.Apostrophe -> Switch AttributeValueSingleQuotedState
+        | Is Unicode.QuotationMark -> Switch this.AttributeValueDoubleQuotedState
+        | Is Unicode.Apostrophe -> Switch this.AttributeValueSingleQuotedState
         | Is Unicode.GreaterThanSign ->
             onError MissingAttributeValue
-            switchAndEmitCurrentToken DataState
-        | item -> reconsumeItem AttributeValueUnquotedState item
+            switchAndEmitCurrentToken this.DataState
+        | item -> reconsumeItem this.AttributeValueUnquotedState item
 
-    and AttributeValueDoubleQuotedState () : Step =
+    member this.AttributeValueDoubleQuotedState () : Step =
         match input.Next() with
-        | Is Unicode.QuotationMark -> Switch AfterAttributeValueQuotedState
+        | Is Unicode.QuotationMark -> Switch this.AfterAttributeValueQuotedState
         | Is Unicode.Ampersand ->
-            Switch(CharacterReferenceState AttributeValueDoubleQuotedState appendToAttributeValue true)
+            Switch(this.CharacterReferenceState this.AttributeValueDoubleQuotedState appendToAttributeValue true)
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeValue Unicode.ReplacementChar
@@ -406,11 +406,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToAttributeValue c
             Stay
 
-    and AttributeValueSingleQuotedState () : Step =
+    member this.AttributeValueSingleQuotedState () : Step =
         match input.Next() with
-        | Is Unicode.Apostrophe -> Switch AfterAttributeValueQuotedState
+        | Is Unicode.Apostrophe -> Switch this.AfterAttributeValueQuotedState
         | Is Unicode.Ampersand ->
-            Switch(CharacterReferenceState AttributeValueSingleQuotedState appendToAttributeValue true)
+            Switch(this.CharacterReferenceState this.AttributeValueSingleQuotedState appendToAttributeValue true)
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeValue Unicode.ReplacementChar
@@ -423,12 +423,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToAttributeValue c
             Stay
 
-    and AttributeValueUnquotedState () : Step =
+    member this.AttributeValueUnquotedState () : Step =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeAttributeNameState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
         | Is Unicode.Ampersand ->
-            Switch(CharacterReferenceState AttributeValueUnquotedState appendToAttributeValue true)
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+            Switch(this.CharacterReferenceState this.AttributeValueUnquotedState appendToAttributeValue true)
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToAttributeValue Unicode.ReplacementChar
@@ -449,35 +449,35 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToAttributeValue c
             Stay
 
-    and AfterAttributeValueQuotedState () : Step =
+    member this.AfterAttributeValueQuotedState () : Step =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | Is Unicode.Solidus -> Switch SelfClosingStartTagState
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | Is Unicode.Solidus -> Switch this.SelfClosingStartTagState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInTag
             emitEof ()
             Done
         | Some c ->
             onError MissingWhitespaceBetweenAttributes
-            reconsume BeforeAttributeNameState c
+            reconsume this.BeforeAttributeNameState c
 
-    and SelfClosingStartTagState () : Step =
+    member this.SelfClosingStartTagState () : Step =
         match input.Next() with
         | Is Unicode.GreaterThanSign ->
             setSelfClosing ()
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInTag
             emitEof ()
             Done
         | Some c ->
             onError UnexpectedSolidusInTag
-            reconsume BeforeAttributeNameState c
+            reconsume this.BeforeAttributeNameState c
 
-    and BogusCommentState () : Step =
+    member this.BogusCommentState () : Step =
         match input.Next() with
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             emitCurrentToken ()
             emitEof ()
@@ -490,49 +490,49 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToCommentData c
             Stay
 
-    and MarkupDeclarationOpenState () : Step =
+    member this.MarkupDeclarationOpenState () : Step =
         if input.Match("--", false) then
             currentToken <- Some(Comment(StringBuilder()))
-            Switch CommentStartState
+            Switch this.CommentStartState
         elif input.Match("DOCTYPE", false) then
-            Switch DoctypeState
+            Switch this.DoctypeState
         elif input.Match("[CDATA[", true) then
             // Need to reach into the parser to get adjusted current node
             onError CdataInHtmlContent
             currentToken <- Some(Comment(StringBuilder "[CDATA["))
-            Switch BogusCommentState
+            Switch this.BogusCommentState
         else
             onError IncorrectlyOpenedComment
             currentToken <- Some(Comment(StringBuilder()))
-            Switch BogusCommentState
+            Switch this.BogusCommentState
 
-    and CommentStartState () =
+    member this.CommentStartState () =
         match input.Next() with
-        | Is Unicode.HyphenMinus -> Switch CommentStartDashState
+        | Is Unicode.HyphenMinus -> Switch this.CommentStartDashState
         | Is Unicode.GreaterThanSign ->
             onError AbruptClosingOfEmptyComment
-            switchAndEmitCurrentToken DataState
-        | item -> reconsumeItem CommentState item
+            switchAndEmitCurrentToken this.DataState
+        | item -> reconsumeItem this.CommentState item
 
-    and CommentStartDashState () =
+    member this.CommentStartDashState () =
         match input.Next() with
-        | Is Unicode.HyphenMinus -> Switch CommentEndState
+        | Is Unicode.HyphenMinus -> Switch this.CommentEndState
         | Is Unicode.GreaterThanSign ->
             onError AbruptClosingOfEmptyComment
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInComment
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | Some c ->
             appendToCommentData Unicode.HyphenMinus
-            reconsume CommentState c
+            reconsume this.CommentState c
 
-    and CommentState () =
+    member this.CommentState () =
         match input.Next() with
         | Is Unicode.LessThanSign ->
             appendToCommentData Unicode.LessThanSign
-            Switch CommentLessThanSignState
-        | Is Unicode.HyphenMinus -> Switch CommentEndDashState
+            Switch this.CommentLessThanSignState
+        | Is Unicode.HyphenMinus -> Switch this.CommentEndDashState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToCommentData Unicode.ReplacementChar
@@ -546,37 +546,37 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToCommentData c
             Stay
 
-    and CommentLessThanSignState () =
+    member this.CommentLessThanSignState () =
         match input.Next() with
         | Is Unicode.ExclamationMark ->
             appendToCommentData Unicode.ExclamationMark
-            Switch CommentLessThanSignBangState
+            Switch this.CommentLessThanSignBangState
         | Is Unicode.LessThanSign ->
             appendToCommentData Unicode.LessThanSign
             Stay
-        | item -> reconsumeItem CommentState item
+        | item -> reconsumeItem this.CommentState item
 
-    and CommentLessThanSignBangState () =
+    member this.CommentLessThanSignBangState () =
         match input.Next() with
-        | Is Unicode.HyphenMinus -> Switch CommentLessThanSignBangDashState
-        | item -> reconsumeItem CommentState item
+        | Is Unicode.HyphenMinus -> Switch this.CommentLessThanSignBangDashState
+        | item -> reconsumeItem this.CommentState item
 
-    and CommentLessThanSignBangDashState () =
+    member this.CommentLessThanSignBangDashState () =
         match input.Next() with
-        | Is Unicode.HyphenMinus -> Switch CommentLessThanSignBangDashDashState
-        | item -> reconsumeItem CommentEndDashState item
+        | Is Unicode.HyphenMinus -> Switch this.CommentLessThanSignBangDashDashState
+        | item -> reconsumeItem this.CommentEndDashState item
 
-    and CommentLessThanSignBangDashDashState () =
+    member this.CommentLessThanSignBangDashDashState () =
         match input.Next() with
-        | Is Unicode.GreaterThanSign -> reconsume CommentEndState Unicode.GreaterThanSign
-        | None -> Switch CommentEndState
+        | Is Unicode.GreaterThanSign -> reconsume this.CommentEndState Unicode.GreaterThanSign
+        | None -> Switch this.CommentEndState
         | Some c ->
             onError NestedComment
-            reconsume CommentEndState c
+            reconsume this.CommentEndState c
 
-    and CommentEndDashState () =
+    member this.CommentEndDashState () =
         match input.Next() with
-        | Is Unicode.HyphenMinus -> Switch CommentEndState
+        | Is Unicode.HyphenMinus -> Switch this.CommentEndState
         | None ->
             onError EofInComment
             emitCurrentToken ()
@@ -584,12 +584,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Done
         | Some c ->
             appendToCommentData Unicode.HyphenMinus
-            reconsume CommentState c
+            reconsume this.CommentState c
 
-    and CommentEndState () =
+    member this.CommentEndState () =
         match input.Next() with
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Is Unicode.ExclamationMark -> Switch CommentEndBangState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Is Unicode.ExclamationMark -> Switch this.CommentEndBangState
         | Is Unicode.HyphenMinus ->
             appendToCommentData Unicode.HyphenMinus
             Stay
@@ -601,18 +601,18 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             appendToCommentData Unicode.HyphenMinus
             appendToCommentData Unicode.HyphenMinus
-            reconsume CommentState c
+            reconsume this.CommentState c
 
-    and CommentEndBangState () =
+    member this.CommentEndBangState () =
         match input.Next() with
         | Is Unicode.HyphenMinus ->
             appendToCommentData Unicode.HyphenMinus
             appendToCommentData Unicode.HyphenMinus
             appendToCommentData Unicode.ExclamationMark
-            Switch CommentEndDashState
+            Switch this.CommentEndDashState
         | Is Unicode.GreaterThanSign ->
             onError IncorrectlyClosedComment
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInComment
             emitCurrentToken ()
@@ -622,12 +622,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToCommentData Unicode.HyphenMinus
             appendToCommentData Unicode.HyphenMinus
             appendToCommentData Unicode.ExclamationMark
-            reconsume CommentState c
+            reconsume this.CommentState c
 
-    and ProcessingInstructionOpenState () : Step =
+    member this.ProcessingInstructionOpenState () : Step =
         match input.Next() with
         | Matches Unicode.IsAsciiAlpha c
-        | IsAny [ Unicode.LowLine ] c -> reconsume ProcessInstructionTargetState c
+        | IsAny [ Unicode.LowLine ] c -> reconsume this.ProcessInstructionTargetState c
         | None ->
             onError EofInProcessingInstruction
             emitEof ()
@@ -635,9 +635,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError InvalidFirstCharacterOfProcessingInstructionTarget
             convertTempBufferToAComment ()
-            reconsume BogusCommentState c
+            reconsume this.BogusCommentState c
 
-    and ProcessInstructionTargetState () =
+    member this.ProcessInstructionTargetState () =
         match input.Next() with
         | Matches Unicode.IsAsciiWhitespace c
         | IsAny [ Unicode.QuestionMark; Unicode.GreaterThanSign ] c ->
@@ -649,10 +649,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             then
                 onError DisallowedProcessingInstructionTarget
                 convertTempBufferToAComment ()
-                reconsume BogusCommentState c
+                reconsume this.BogusCommentState c
             else
                 currentToken <- Some(ProcessingInstruction(target, StringBuilder()))
-                reconsume AfterProcessingInstructionTargetState c
+                reconsume this.AfterProcessingInstructionTargetState c
         | Matches Unicode.IsAsciiAlphanumeric c
         | IsAny [ Unicode.HyphenMinus; Unicode.LowLine ] c ->
             tempBuffer.Append c |> ignore
@@ -664,17 +664,17 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError InvalidProcessingInstructionTarget
             convertTempBufferToAComment ()
-            reconsume BogusCommentState c
+            reconsume this.BogusCommentState c
 
-    and AfterProcessingInstructionTargetState () =
+    member this.AfterProcessingInstructionTargetState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
-        | item -> reconsumeItem ProcessingInstructionDataState item
+        | item -> reconsumeItem this.ProcessingInstructionDataState item
 
-    and ProcessingInstructionDataState () =
+    member this.ProcessingInstructionDataState () =
         match input.Next() with
-        | Is Unicode.QuestionMark -> Switch ProcessingInstructionQuestionableState
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.QuestionMark -> Switch this.ProcessingInstructionQuestionableState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInProcessingInstruction
             emitEof ()
@@ -683,21 +683,21 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToProccessingInstructionData c
             Stay
 
-    and ProcessingInstructionQuestionableState () =
+    member this.ProcessingInstructionQuestionableState () =
         match input.Next() with
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
         | Some c ->
             appendToProccessingInstructionData Unicode.QuestionMark
-            reconsume ProcessingInstructionDataState c
+            reconsume this.ProcessingInstructionDataState c
 
-    and DoctypeState () =
+    member this.DoctypeState () =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeDoctypeNameState
-        | Is Unicode.GreaterThanSign -> reconsume BeforeDoctypeNameState Unicode.GreaterThanSign
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeDoctypeNameState
+        | Is Unicode.GreaterThanSign -> reconsume this.BeforeDoctypeNameState Unicode.GreaterThanSign
         | None ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, true))
@@ -706,22 +706,22 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Done
         | Some c ->
             onError MissingWhitespaceBeforeDoctypeName
-            reconsume BeforeDoctypeNameState c
+            reconsume this.BeforeDoctypeNameState c
 
-    and BeforeDoctypeNameState () =
+    member this.BeforeDoctypeNameState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
         | Matches Unicode.IsAsciiUpperAlpha c ->
             currentToken <- Some(Doctype(Some(StringBuilder().Append(Rune(c.Value + 0x20))), None, None, false))
-            Switch DoctypeNameState
+            Switch this.DoctypeNameState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             currentToken <- Some(Doctype(Some(StringBuilder().Append Unicode.ReplacementChar), None, None, false))
-            Switch DoctypeNameState
+            Switch this.DoctypeNameState
         | Is Unicode.GreaterThanSign ->
             onError MissingDoctypeName
             currentToken <- Some(Doctype(None, None, None, true))
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, true))
@@ -732,12 +732,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             let name = StringBuilder()
             name.Append c |> ignore
             currentToken <- Some(Doctype(Some name, None, None, false))
-            Switch DoctypeNameState
+            Switch this.DoctypeNameState
 
-    and DoctypeNameState () =
+    member this.DoctypeNameState () =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch AfterDoctypeNameState
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.AfterDoctypeNameState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | Matches Unicode.IsAsciiUpperAlpha c ->
             appendToDoctypeName (Rune(c.Value + 0x20))
             Stay
@@ -755,10 +755,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToDoctypeName c
             Stay
 
-    and AfterDoctypeNameState () =
+    member this.AfterDoctypeNameState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -769,29 +769,29 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             input.PushBack c
 
             if input.Match("PUBLIC", false) then
-                Switch AfterDoctypePublicKeywordState
+                Switch this.AfterDoctypePublicKeywordState
             elif input.Match("SYSTEM", false) then
-                Switch AfterDoctypeSystemKeywordState
+                Switch this.AfterDoctypeSystemKeywordState
             else
                 onError InvalidCharacterSequenceAfterDoctypeName
                 setForceQuirks true
-                Switch BogusDoctypeState
+                Switch this.BogusDoctypeState
 
-    and AfterDoctypePublicKeywordState () =
+    member this.AfterDoctypePublicKeywordState () =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeDoctypePublicIdentifierState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeDoctypePublicIdentifierState
         | Is Unicode.QuotationMark ->
             onError MissingWhitespaceAfterDoctypePublicKeyword
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierDoubleQuotedState
+            Switch this.DoctypePublicIdentifierDoubleQuotedState
         | Is Unicode.Apostrophe ->
             onError MissingWhitespaceAfterDoctypePublicKeyword
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierSingleQuotedState
+            Switch this.DoctypePublicIdentifierSingleQuotedState
         | Is Unicode.GreaterThanSign ->
             onError MissingDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -801,22 +801,22 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError MissingQuoteBeforeDoctypePublicIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BeforeDoctypePublicIdentifierState () =
+    member this.BeforeDoctypePublicIdentifierState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
         | Is Unicode.QuotationMark ->
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierDoubleQuotedState
+            Switch this.DoctypePublicIdentifierDoubleQuotedState
         | Is Unicode.Apostrophe ->
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierSingleQuotedState
+            Switch this.DoctypePublicIdentifierSingleQuotedState
 
         | Is Unicode.GreaterThanSign ->
             onError MissingDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -825,11 +825,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Done
         | Some c ->
             onError MissingQuoteBeforeDoctypePublicIdentifier
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and DoctypePublicIdentifierDoubleQuotedState () =
+    member this.DoctypePublicIdentifierDoubleQuotedState () =
         match input.Next() with
-        | Is Unicode.QuotationMark -> Switch AfterDoctypePublicIdentifierState
+        | Is Unicode.QuotationMark -> Switch this.AfterDoctypePublicIdentifierState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToDoctypePublicIdentifier Unicode.ReplacementChar
@@ -837,7 +837,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -848,9 +848,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToDoctypePublicIdentifier c
             Stay
 
-    and DoctypePublicIdentifierSingleQuotedState () =
+    member this.DoctypePublicIdentifierSingleQuotedState () =
         match input.Next() with
-        | Is Unicode.Apostrophe -> Switch AfterDoctypePublicIdentifierState
+        | Is Unicode.Apostrophe -> Switch this.AfterDoctypePublicIdentifierState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToDoctypePublicIdentifier Unicode.ReplacementChar
@@ -858,7 +858,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -869,18 +869,18 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToDoctypePublicIdentifier c
             Stay
 
-    and AfterDoctypePublicIdentifierState () =
+    member this.AfterDoctypePublicIdentifierState () =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BetweenDoctypePublicAndSystemIdentifiersState
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BetweenDoctypePublicAndSystemIdentifiersState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | Is Unicode.QuotationMark ->
             onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
         | Is Unicode.Apostrophe ->
             onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -890,18 +890,18 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BetweenDoctypePublicAndSystemIdentifiersState () =
+    member this.BetweenDoctypePublicAndSystemIdentifiersState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | Is Unicode.QuotationMark ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
         | Is Unicode.Apostrophe ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -911,23 +911,23 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and AfterDoctypeSystemKeywordState () =
+    member this.AfterDoctypeSystemKeywordState () =
         match input.Next() with
-        | Consume Unicode.IsAsciiWhitespace -> Switch BeforeDoctypeSystemIdentifierState
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeDoctypeSystemIdentifierState
         | Is Unicode.QuotationMark ->
             onError MissingWhitespaceAfterDoctypeSystemKeyword
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
         | Is Unicode.Apostrophe ->
             onError MissingWhitespaceAfterDoctypeSystemKeyword
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
         | Is Unicode.GreaterThanSign ->
             onError MissingDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -937,21 +937,21 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BeforeDoctypeSystemIdentifierState () =
+    member this.BeforeDoctypeSystemIdentifierState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
         | Is Unicode.QuotationMark ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
         | Is Unicode.Apostrophe ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
         | Is Unicode.GreaterThanSign ->
             onError MissingDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -961,11 +961,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and DoctypeSystemIdentifierDobuleQuotedState () =
+    member this.DoctypeSystemIdentifierDobuleQuotedState () =
         match input.Next() with
-        | Is Unicode.QuotationMark -> Switch AfterDoctypeSystemIdentifierState
+        | Is Unicode.QuotationMark -> Switch this.AfterDoctypeSystemIdentifierState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToDoctypeSystemIdentifier Unicode.ReplacementChar
@@ -973,7 +973,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -984,9 +984,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToDoctypeSystemIdentifier c
             Stay
 
-    and DoctypeSystemIdentifierSingleQuotedState () =
+    member this.DoctypeSystemIdentifierSingleQuotedState () =
         match input.Next() with
-        | Is Unicode.Apostrophe -> Switch AfterDoctypeSystemIdentifierState
+        | Is Unicode.Apostrophe -> Switch this.AfterDoctypeSystemIdentifierState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             appendToDoctypeSystemIdentifier Unicode.ReplacementChar
@@ -994,7 +994,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
+            switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -1005,10 +1005,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             appendToDoctypeSystemIdentifier c
             Stay
 
-    and AfterDoctypeSystemIdentifierState () =
+    member this.AfterDoctypeSystemIdentifierState () =
         match input.Next() with
         | Consume Unicode.IsAsciiWhitespace -> Stay
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | None ->
             onError EofInDoctype
             setForceQuirks true
@@ -1017,11 +1017,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Done
         | Some c ->
             onError UnexpectedCharacterAfterDoctypeSystemIdentifier
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BogusDoctypeState () =
+    member this.BogusDoctypeState () =
         match input.Next() with
-        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken DataState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
         | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             Stay
@@ -1031,20 +1031,20 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             Done
         | _ -> Stay
 
-    and CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
+    member this.CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
         tempBuffer.Clear() |> ignore
         tempBuffer.Append Unicode.Ampersand |> ignore
 
         match input.Next() with
-        | Matches Unicode.IsAsciiAlphanumeric c -> reconsume (NamedCharacterReferenceState resume emit inAttribute) c
+        | Matches Unicode.IsAsciiAlphanumeric c -> reconsume (this.NamedCharacterReferenceState resume emit inAttribute) c
         | Is Unicode.NumberSign ->
             tempBuffer.Append Unicode.NumberSign |> ignore
-            Switch(NumericCharacterReferenceState resume emit)
+            Switch(this.NumericCharacterReferenceState resume emit)
         | item ->
             flushCodepointsConsumedAsCharacterReferences emit
             reconsumeItem resume item
 
-    and NamedCharacterReferenceState resume emit inAttribute () : Step =
+    member this.NamedCharacterReferenceState resume emit inAttribute () : Step =
         let bestMatch, buff = Entities.matchEntity input
 
         match bestMatch with
@@ -1076,9 +1076,9 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | None ->
             tempBuffer.Append buff |> ignore
             flushCodepointsConsumedAsCharacterReferences emit
-            Switch(AmbiguousAmpersandState resume emit)
+            Switch(this.AmbiguousAmpersandState resume emit)
 
-    and AmbiguousAmpersandState resume emit () =
+    member this.AmbiguousAmpersandState resume emit () =
         match input.Next() with
         | Matches Unicode.IsAsciiAlphanumeric c ->
             emit c
@@ -1088,28 +1088,28 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             reconsume resume Unicode.Semicolon
         | item -> reconsumeItem resume item
 
-    and NumericCharacterReferenceState resume emit () : Step =
+    member this.NumericCharacterReferenceState resume emit () : Step =
         characterReferenceCode <- 0I
 
         match input.Next() with
         | IsAny [ Unicode.LatinSmallLetterX; Unicode.LatinCapitalLetterX ] c ->
             tempBuffer.Append c |> ignore
-            Switch(HexadecimalCharacterReferenceStartState resume emit)
-        | Matches Unicode.IsAsciiDigit c -> reconsume (DecimalCharacterReferenceState resume emit) c
+            Switch(this.HexadecimalCharacterReferenceStartState resume emit)
+        | Matches Unicode.IsAsciiDigit c -> reconsume (this.DecimalCharacterReferenceState resume emit) c
         | item ->
             onError AbsenceOfDigitsInNumericCharacterReference
             flushCodepointsConsumedAsCharacterReferences emit
             reconsumeItem resume item
 
-    and HexadecimalCharacterReferenceStartState resume emit () =
+    member this.HexadecimalCharacterReferenceStartState resume emit () =
         match input.Next() with
-        | Matches Unicode.IsAsciiHexDigit c -> reconsume (HexadecimalCharacterReferenceState resume emit) c
+        | Matches Unicode.IsAsciiHexDigit c -> reconsume (this.HexadecimalCharacterReferenceState resume emit) c
         | item ->
             onError AbsenceOfDigitsInNumericCharacterReference
             flushCodepointsConsumedAsCharacterReferences emit
             reconsumeItem resume item
 
-    and HexadecimalCharacterReferenceState resume emit () =
+    member this.HexadecimalCharacterReferenceState resume emit () =
         match input.Next() with
         | Matches Unicode.IsAsciiDigit c ->
             characterReferenceCode <- characterReferenceCode * 16I + digitFrom '0' c
@@ -1120,22 +1120,22 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Matches Unicode.IsAsciiLowerHexDigit c ->
             characterReferenceCode <- characterReferenceCode * 16I + digitFrom 'a' c + 10I
             Stay
-        | Is Unicode.Semicolon -> Switch(NumericCharacterReferenceEndState resume emit)
+        | Is Unicode.Semicolon -> Switch(this.NumericCharacterReferenceEndState resume emit)
         | item ->
             onError MissingSemicolonAfterCharacterReference
-            reconsumeItem (NumericCharacterReferenceEndState resume emit) item
+            reconsumeItem (this.NumericCharacterReferenceEndState resume emit) item
 
-    and DecimalCharacterReferenceState resume emit () =
+    member this.DecimalCharacterReferenceState resume emit () =
         match input.Next() with
         | Matches Unicode.IsAsciiDigit c ->
             characterReferenceCode <- characterReferenceCode * 10I + digitFrom '0' c
             Stay
-        | Is Unicode.Semicolon -> Switch(NumericCharacterReferenceEndState resume emit)
+        | Is Unicode.Semicolon -> Switch(this.NumericCharacterReferenceEndState resume emit)
         | item ->
             onError MissingSemicolonAfterCharacterReference
-            reconsumeItem (NumericCharacterReferenceEndState resume emit) item
+            reconsumeItem (this.NumericCharacterReferenceEndState resume emit) item
 
-    and NumericCharacterReferenceEndState resume emit () =
+    member this.NumericCharacterReferenceEndState resume emit () =
 
         let squashed =
             if characterReferenceCode < bigint 0 || characterReferenceCode > bigint 0x10FFFF then
@@ -1148,7 +1148,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 onError SurrogateCharacterReference
                 Unicode.ReplacementChar
             else
-                // We know by know that n is within unicode bounds and not a surrogate
+                // We know by know that n is within unicode bounds member this.not a surrogate
                 // so should be safe to cast to Rune
                 let r = Rune(int characterReferenceCode)
 
@@ -1177,4 +1177,4 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             | Switch next -> loop next
             | Done -> ()
 
-        loop (defaultArg initalstate DataState)
+        loop (defaultArg initalstate this.DataState)

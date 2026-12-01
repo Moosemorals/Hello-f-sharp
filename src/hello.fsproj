@@ -11,6 +11,7 @@
     <Compile Include="InputStream.fs" />
     <Compile Include="Entities.fs" />
     <Compile Include="Tokenizer.fs" />
+    <Compile Include="TreeBuilder.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

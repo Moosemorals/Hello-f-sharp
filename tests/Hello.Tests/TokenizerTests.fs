@@ -185,8 +185,8 @@ let ``open a tag with attributes doesn't catch fire``
             input,
             errors.Add,
             (fun e ->
-                (tokens.Add e
-                 None))
+                tokens.Add e
+                None)
         )
 
     tokenizer.Run()
