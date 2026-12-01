@@ -106,7 +106,7 @@ let private parseExpectedToken (e: JsonElement) =
         Start(a[1].GetString(), attributes, a.Length > 3 && a[3].GetBoolean())
     | "EndTag" -> End(a[1].GetString())
     | "Comment" -> Cmt(a[1].GetString())
-    | "ProcessingInstruction" -> PI(a[1].GetString(), "")
+    | "ProcessingInstruction" -> PI(a[1].GetString(), a[2].GetString())
     | "Character" -> Chars(a[1].GetString())
     | other -> failwith $"Unknown html5lib token type '{other}'"
 

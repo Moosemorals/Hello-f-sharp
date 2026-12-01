@@ -671,7 +671,6 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Consume Unicode.IsAsciiWhitespace -> Stay
         | item -> reconsumeItem ProcessingInstructionDataState item
 
-
     and ProcessingInstructionDataState () =
         match input.Next() with
         | Is Unicode.QuestionMark -> Switch ProcessingInstructionQuestionableState
