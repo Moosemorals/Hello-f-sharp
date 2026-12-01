@@ -53,8 +53,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let reconsumeItem state c =
         match c with
-        | EOF -> ()
-        | Codepoint r -> input.PushBack r
+        | None -> ()
+        | Some r -> input.PushBack r
 
         Switch state
 
@@ -227,22 +227,22 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     // matchers
     let (|Is|_|) (expected: Rune) item =
         match item with
-        | Codepoint c when c = expected -> Some()
+        | Some c when c = expected -> Some()
         | _ -> None
 
     let (|IsAny|_|) (expected: Rune list) item =
         match item with
-        | Codepoint c when List.contains c expected -> Some c
+        | Some c when List.contains c expected -> Some c
         | _ -> None
 
     let (|Matches|_|) predicate item =
         match item with
-        | Codepoint c when predicate c -> Some c
+        | Some c when predicate c -> Some c
         | _ -> None
 
     let (|Consume|_|) predicate item =
         match item with
-        | Codepoint c when predicate c -> Some()
+        | Some c when predicate c -> Some()
         | _ -> None
 
     // States
@@ -257,10 +257,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Null ->
             onError ParseError.UnexpectedNullCharacter
             emitAndContinue Codepoint.Null
-        | EOF ->
+        | None ->
             emitEof ()
             Done
-        | Codepoint c -> emitAndContinue c
+        | Some c -> emitAndContinue c
 
     and TagOpenState () : Step =
         match input.Next() with
@@ -272,12 +272,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.QuestionMark ->
             tempBuffer.Clear() |> ignore
             Switch ProcessingInstructionOpenState
-        | EOF ->
+        | None ->
             onError EofBeforeTagName
             emitCharacter Codepoint.LessThanSign
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidFirstCharacterOfTagName
             emitCharacter Codepoint.LessThanSign
             reconsume DataState c
@@ -290,13 +290,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             onError MissingEndTagName
             Switch DataState
-        | EOF ->
+        | None ->
             onError EofBeforeTagName
             emitCharacter Codepoint.LessThanSign
             emitCharacter Codepoint.Solidus
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidFirstCharacterOfTagName
             currentToken <- Some(Comment(StringBuilder()))
             reconsume BogusCommentState c
@@ -322,11 +322,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendCharToTagName Codepoint.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendCharToTagName c
             Stay
 
@@ -334,13 +334,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
-        | EOF -> Switch AfterAttributeNameState
+        | None -> Switch AfterAttributeNameState
         | Is Codepoint.EqualsSign ->
             onError UnexpectedEqualsSignBeforeAttributeName
             startNewattribute ()
             appendToAttributeName Codepoint.EqualsSign
             Switch AttributeNameState
-        | Codepoint c ->
+        | Some c ->
             startNewattribute () |> ignore
             reconsume AttributeNameState c
 
@@ -348,7 +348,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Matches Codepoint.IsAsciiWhitespace c
         | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
-        | EOF -> Switch AfterAttributeNameState
+        | None -> Switch AfterAttributeNameState
         | Is Codepoint.EqualsSign -> Switch BeforeAttributeValueState
         | Is Codepoint.Null ->
             onError UnexpectedNullCharacter
@@ -361,7 +361,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedCharacterInAttributeName
             appendToAttributeName c
             Stay
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeName c
             Stay
 
@@ -371,11 +371,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.EqualsSign -> Switch BeforeAttributeValueState
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             startNewattribute () |> ignore
             reconsume AttributeNameState c
 
@@ -398,11 +398,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendToAttributeValue Codepoint.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeValue c
             Stay
 
@@ -415,11 +415,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendToAttributeValue Codepoint.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeValue c
             Stay
 
@@ -441,11 +441,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedCharacterInUnquotedAttributeValue
             appendToAttributeValue c
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeValue c
             Stay
 
@@ -454,11 +454,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
         | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingWhitespaceBetweenAttributes
             reconsume BeforeAttributeNameState c
 
@@ -467,18 +467,18 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             setSelfClosing ()
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError UnexpectedSolidusInTag
             reconsume BeforeAttributeNameState c
 
     and BogusCommentState () : Step =
         match input.Next() with
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             emitCurrentToken ()
             emitEof ()
             Done
@@ -486,7 +486,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendToCommentData Codepoint.ReplacementChar
             Stay
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData c
             Stay
 
@@ -520,10 +520,10 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             onError AbruptClosingOfEmptyComment
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInComment
             switchAndEmitCurrentToken DataState
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData Codepoint.HyphenMinus
             reconsume CommentState c
 
@@ -537,12 +537,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendToCommentData Codepoint.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData c
             Stay
 
@@ -569,20 +569,20 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     and CommentLessThanSignBangDashDashState () =
         match input.Next() with
         | Is Codepoint.GreaterThanSign -> reconsume CommentEndState Codepoint.GreaterThanSign
-        | EOF -> Switch CommentEndState
-        | Codepoint c ->
+        | None -> Switch CommentEndState
+        | Some c ->
             onError NestedComment
             reconsume CommentEndState c
 
     and CommentEndDashState () =
         match input.Next() with
         | Is Codepoint.HyphenMinus -> Switch CommentEndState
-        | EOF ->
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData Codepoint.HyphenMinus
             reconsume CommentState c
 
@@ -593,12 +593,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.HyphenMinus ->
             appendToCommentData Codepoint.HyphenMinus
             Stay
-        | EOF ->
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData Codepoint.HyphenMinus
             appendToCommentData Codepoint.HyphenMinus
             reconsume CommentState c
@@ -613,12 +613,12 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign ->
             onError IncorrectlyClosedComment
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData Codepoint.HyphenMinus
             appendToCommentData Codepoint.HyphenMinus
             appendToCommentData Codepoint.ExclamationMark
@@ -628,11 +628,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Matches Codepoint.IsAsciiAlpha c
         | IsAny [ Codepoint.LowLine ] c -> reconsume ProcessInstructionTargetState c
-        | EOF ->
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidFirstCharacterOfProcessingInstructionTarget
             convertTempBufferToAComment ()
             reconsume BogusCommentState c
@@ -657,11 +657,11 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | IsAny [ Codepoint.HyphenMinus; Codepoint.LowLine ] c ->
             tempBuffer.Append c |> ignore
             Stay
-        | EOF ->
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidProcessingInstructionTarget
             convertTempBufferToAComment ()
             reconsume BogusCommentState c
@@ -676,22 +676,22 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Is Codepoint.QuestionMark -> Switch ProcessingInstructionQuestionableState
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToProccessingInstructionData c
             Stay
 
     and ProcessingInstructionQuestionableState () =
         match input.Next() with
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToProccessingInstructionData Codepoint.QuestionMark
             reconsume ProcessingInstructionDataState c
 
@@ -699,13 +699,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypeNameState
         | Is Codepoint.GreaterThanSign -> reconsume BeforeDoctypeNameState Codepoint.GreaterThanSign
-        | EOF ->
+        | None ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, true))
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingWhitespaceBeforeDoctypeName
             reconsume BeforeDoctypeNameState c
 
@@ -723,13 +723,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingDoctypeName
             currentToken <- Some(Doctype(None, None, None, true))
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, true))
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             let name = StringBuilder()
             name.Append c |> ignore
             currentToken <- Some(Doctype(Some name, None, None, false))
@@ -746,13 +746,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError UnexpectedNullCharacter
             appendToDoctypeName Codepoint.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypeName c
             Stay
 
@@ -760,13 +760,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             input.PushBack c
 
             if input.Match("PUBLIC", false) then
@@ -793,13 +793,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingDoctypePublicIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypePublicIdentifier
             setForceQuirks true
             reconsume BogusDoctypeState c
@@ -818,13 +818,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingDoctypePublicIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypePublicIdentifier
             reconsume BogusDoctypeState c
 
@@ -839,13 +839,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError AbruptDoctypePublicIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypePublicIdentifier c
             Stay
 
@@ -860,13 +860,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError AbruptDoctypePublicIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypePublicIdentifier c
             Stay
 
@@ -882,13 +882,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
             setDoctypeSystemIdentifier ""
             Switch DoctypeSystemIdentifierSingleQuotedState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
             reconsume BogusDoctypeState c
@@ -903,13 +903,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Apostrophe ->
             setDoctypeSystemIdentifier ""
             Switch DoctypeSystemIdentifierSingleQuotedState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
             reconsume BogusDoctypeState c
@@ -929,13 +929,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingDoctypeSystemIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
             reconsume BogusDoctypeState c
@@ -953,13 +953,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError MissingDoctypeSystemIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
             reconsume BogusDoctypeState c
@@ -975,13 +975,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError AbruptDoctypeSystemIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypeSystemIdentifier c
             Stay
 
@@ -996,13 +996,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             onError AbruptDoctypeSystemIdentifier
             setForceQuirks true
             switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypeSystemIdentifier c
             Stay
 
@@ -1010,13 +1010,13 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         match input.Next() with
         | Consume Codepoint.IsAsciiWhitespace -> Stay
         | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError UnexpectedCharacterAfterDoctypeSystemIdentifier
             reconsume BogusDoctypeState c
 
@@ -1026,7 +1026,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.Null ->
             onError UnexpectedNullCharacter
             Stay
-        | EOF ->
+        | None ->
             emitCurrentToken ()
             emitEof ()
             Done

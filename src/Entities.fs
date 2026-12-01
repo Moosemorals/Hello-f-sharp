@@ -2256,8 +2256,8 @@ let rec private _matchEntity
     (best: Entity option)
     : (Entity option * string) =
     match input.Next() with
-    | EOF -> best, buff
-    | Codepoint c ->
+    | None -> best, buff
+    | Some c ->
         match Map.tryFind c node.Children with
         | None ->
             input.PushBack c

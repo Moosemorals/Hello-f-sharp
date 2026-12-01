@@ -195,10 +195,14 @@ let ``open a tag with attributes doesn't catch fire``
     Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
 
 (*
-
-{"description": "Undefined named entity in a double-quoted attribute value ending in semicolon and whose name starts with a known entity name.",
-"input":"<h a=\"&noti;\">",
-"output": [["StartTag", "h", {"a": "&noti;"}]]},
+{"description":"<!DOCTYPEa \\u001F",
+"input":"<!DOCTYPEa \u001F",
+"output":[["DOCTYPE", "a", null, null, false]],
+"errors":[
+    { "code": "missing-whitespace-before-doctype-name", "line": 1, "col": 10 },
+    { "code": "control-character-in-input-stream", "line": 1, "col": 12 },
+    { "code": "invalid-character-sequence-after-doctype-name", "line": 1, "col": 12 }
+]},
 
 *)
 
@@ -206,12 +210,16 @@ let stringToTokens (s: string) = s.EnumerateRunes() |> Seq.map Character
 
 [<Fact>]
 let ``A specific test that's been isolated`` () =
-    let raw = "<h a=\"&noti;\""
+    let raw = "<!DOCTYPEa \u001F"
 
-    let expectedTokens =
-        [ StartTag("h", [ { Name = "a"; Value = "&noti;" } ], false); Token.EndOfFile ]
+    let expectedTokens = [ Doctype(Some "a", None, None, true); Token.EndOfFile ]
 
-    let expectedErrors: ParseError list = []
+    let expectedErrors: ParseError list =
+        [
+            MissingWhitespaceBeforeDoctypeName
+            ControlCharacterInInputStream
+            InvalidCharacterSequenceAfterDoctypeName
+        ]
 
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()

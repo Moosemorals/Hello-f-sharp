@@ -9,12 +9,12 @@ let private streamOf (s: string) =
     new InputStream(new MemoryStream(Encoding.UTF8.GetBytes s), ignore)
 
 [<Fact>]
-let ``Next returns code points in order then EOF`` () =
+let ``Next returns code points in order then None`` () =
     use input = streamOf "ab"
 
-    Assert.Equal(Codepoint(Rune 'a'), input.Next())
-    Assert.Equal(Codepoint(Rune 'b'), input.Next())
-    Assert.Equal(EOF, input.Next())
+    Assert.Equal(Some(Rune 'a'), input.Next())
+    Assert.Equal(Some(Rune 'b'), input.Next())
+    Assert.Equal(None, input.Next())
 
 [<Fact>]
 let ``PushBack returns pushed runes before the stream, last in first out`` () =
@@ -22,15 +22,15 @@ let ``PushBack returns pushed runes before the stream, last in first out`` () =
     input.PushBack(Rune 'a')
     input.PushBack(Rune 'b')
 
-    Assert.Equal(Codepoint(Rune 'b'), input.Next())
-    Assert.Equal(Codepoint(Rune 'a'), input.Next())
-    Assert.Equal(Codepoint(Rune 'c'), input.Next())
+    Assert.Equal(Some(Rune 'b'), input.Next())
+    Assert.Equal(Some(Rune 'a'), input.Next())
+    Assert.Equal(Some(Rune 'c'), input.Next())
 
 let private readAll (input: InputStream) =
     let rec loop (acc: StringBuilder) =
         match input.Next() with
-        | Codepoint rune -> loop (acc.Append(rune.ToString()))
-        | EOF -> acc.ToString()
+        | Some rune -> loop (acc.Append(rune.ToString()))
+        | None -> acc.ToString()
 
     loop (StringBuilder())
 
@@ -64,23 +64,23 @@ let ``Pushed back runes are not checked a second time`` () =
 
     let control = Rune 0x1
 
-    Assert.Equal(Codepoint control, input.Next())
+    Assert.Equal(Some control, input.Next())
     Assert.Equal<ParseError>([ ParseError.ControlCharacterInInputStream ], errors)
 
     input.PushBack control
 
-    Assert.Equal(Codepoint control, input.Next())
-    Assert.Equal(Codepoint(Rune 'x'), input.Next())
+    Assert.Equal(Some control, input.Next())
+    Assert.Equal(Some(Rune 'x'), input.Next())
     Assert.Equal<ParseError>([ ParseError.ControlCharacterInInputStream ], errors)
 
 [<Fact>]
 let ``Next returns one rune per supplementary character`` () =
     use input = streamOf "\U0001F600\U0010FFFFx"
 
-    Assert.Equal(Codepoint(Rune 0x1F600), input.Next())
-    Assert.Equal(Codepoint(Rune 0x10FFFF), input.Next())
-    Assert.Equal(Codepoint(Rune 'x'), input.Next())
-    Assert.Equal(EOF, input.Next())
+    Assert.Equal(Some(Rune 0x1F600), input.Next())
+    Assert.Equal(Some(Rune 0x10FFFF), input.Next())
+    Assert.Equal(Some(Rune 'x'), input.Next())
+    Assert.Equal(None, input.Next())
 
 [<Theory>]
 [<InlineData("00D8", "\uFFFD")>]
@@ -97,14 +97,14 @@ let ``Next replaces unpaired surrogates in BOM-marked UTF-16LE input`` (payload:
 let ``Peek works`` () =
     use input = streamOf "abc"
 
-    Assert.Equal(Codepoint(Rune 'a'), input.Peek())
-    Assert.Equal(Codepoint(Rune 'a'), input.Peek())
-    Assert.Equal(Codepoint(Rune 'a'), input.Next())
-    Assert.Equal(Codepoint(Rune 'b'), input.Next())
-    Assert.Equal(Codepoint(Rune 'c'), input.Peek())
-    Assert.Equal(Codepoint(Rune 'c'), input.Next())
-    Assert.Equal(EOF, input.Peek())
-    Assert.Equal(EOF, input.Next())
+    Assert.Equal(Some(Rune 'a'), input.Peek())
+    Assert.Equal(Some(Rune 'a'), input.Peek())
+    Assert.Equal(Some(Rune 'a'), input.Next())
+    Assert.Equal(Some(Rune 'b'), input.Next())
+    Assert.Equal(Some(Rune 'c'), input.Peek())
+    Assert.Equal(Some(Rune 'c'), input.Next())
+    Assert.Equal(None, input.Peek())
+    Assert.Equal(None, input.Next())
 
 
 [<Fact>]
@@ -112,11 +112,11 @@ let ``Match works`` () =
     use input = streamOf "HelloWorld"
 
     Assert.True(input.Match("Hello", false))
-    Assert.Equal(Codepoint(Rune 'W'), input.Next())
+    Assert.Equal(Some(Rune 'W'), input.Next())
 
 [<Fact>]
 let ``Match correctly fails`` () =
     use input = streamOf "Goodbye"
 
     Assert.False(input.Match("Hello", false))
-    Assert.Equal(Codepoint(Rune 'G'), input.Next())
+    Assert.Equal(Some(Rune 'G'), input.Next())

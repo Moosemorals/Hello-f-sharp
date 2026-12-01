@@ -5,10 +5,6 @@ open System.Collections.Generic
 open Hello.Parsing.Codepoint
 open System
 
-type InputItem =
-    | Codepoint of Rune
-    | EOF
-
 type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
 
     let pushbackStack = Stack<Rune>()
@@ -34,14 +30,10 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
     let checkRune r =
         if IsNonCharacter r then
             onError NonCharacterInInputStream
-        elif
-            IsControl r
-            && not (IsAsciiWhitespace r)
-            && not (IsNull r)
-        then
+        elif IsControl r && not (IsAsciiWhitespace r) && not (IsNull r) then
             onError ControlCharacterInInputStream
 
-    let next () : Rune option =
+    member this.Next() : Rune option =
         if pushbackStack.Count > 0 then
             Some(pushbackStack.Pop())
         else
@@ -57,17 +49,12 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
                 checkRune r
                 Some r
 
-    member this.Next() : InputItem =
-        match next () with
-        | Some r -> Codepoint r
-        | None -> EOF
-
-    member this.Peek() : InputItem =
-        match next () with
+    member this.Peek() =
+        match this.Next() with
         | Some r ->
             pushbackStack.Push r
-            Codepoint r
-        | None -> EOF
+            Some r
+        | None -> None
 
     member this.PushBack(rune: Rune) : unit = pushbackStack.Push rune
 
@@ -79,7 +66,7 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
             if i >= pattern.Length then
                 true
             else
-                let c = next ()
+                let c = this.Next()
 
                 match c with
                 | None ->
