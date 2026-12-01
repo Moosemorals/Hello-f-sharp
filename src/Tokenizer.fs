@@ -172,23 +172,21 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
         let buildAttributes (attributes: ResizeArray<AttributeBuilder>) : Attribute list =
 
-            let hasDuplicates =
-                attributes
-                |> Seq.countBy (fun a -> a.Name.ToString())
-                |> Seq.exists (fun (_, count) -> count > 1)
+            let results = ResizeArray<Attribute>()
+            let seen = System.Collections.Generic.HashSet<string>()
 
-            if hasDuplicates then
-                onError DuplicateAttribute
+            for attr in attributes do
+                let name = attr.Name.ToString()
+                let value = attr.Value.ToString()
 
-            attributes
-            |> Seq.map (fun a ->
-                {
-                    Name = a.Name.ToString()
-                    Value = a.Value.ToString()
-                }
-                : Attribute)
-            |> Seq.distinctBy (fun a -> a.Name)
-            |> List.ofSeq
+                if seen.Contains name then
+                    onError DuplicateAttribute
+                else
+                    seen.Add name |> ignore
+                    results.Add { Name = name; Value = value }
+
+            results |> List.ofSeq
+
 
         match t with
         | Doctype(name, publicId, systemId, forceQuirks) ->
@@ -197,7 +195,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | StartTag(name, attributes, selfClosing) ->
             onToken (Token.StartTag(name.ToString(), buildAttributes attributes, selfClosing))
         | EndTag(name, attributes, selfClosing) ->
-            // Sigh. html5lib-tests expects the duplicate attrbute error before end tag with attributes
+            // Sigh. html5lib-tests expects the duplicate attrbute error before end tag with attributes error
             let html5LibTestWorkaround = buildAttributes attributes
 
             if attributes.Count > 0 then
@@ -703,7 +701,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | Is Codepoint.GreaterThanSign -> reconsume BeforeDoctypeNameState Codepoint.GreaterThanSign
         | EOF ->
             onError EofInDoctype
-            currentToken <- Some(Doctype(None, None, None, false))
+            currentToken <- Some(Doctype(None, None, None, true))
             emitCurrentToken ()
             emitEof ()
             Done
