@@ -7,7 +7,7 @@
   <ItemGroup>
     <Compile Include="Trie.fs" />
     <Compile Include="ParseError.fs" />
-    <Compile Include="Codepoint.fs" />
+    <Compile Include="Unicode.fs" />
     <Compile Include="InputStream.fs" />
     <Compile Include="Entities.fs" />
     <Compile Include="Tokenizer.fs" />

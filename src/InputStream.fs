@@ -2,7 +2,7 @@ namespace Hello.Parsing
 
 open System.Text
 open System.Collections.Generic
-open Hello.Parsing.Codepoint
+open Hello.Parsing.Unicode
 open System
 
 type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
