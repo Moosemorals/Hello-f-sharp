@@ -5,9 +5,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="Trie.fs" />
     <Compile Include="ParseError.fs" />
     <Compile Include="Codepoint.fs" />
     <Compile Include="InputStream.fs" />
+    <Compile Include="Entities.fs" />
     <Compile Include="Tokenizer.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

@@ -58,11 +58,10 @@ let ``Next normalises CR and CRLF line endings to LF`` (input: string, expected:
 [<Fact>]
 let ``Pushed back runes are not checked a second time`` () =
     let errors = ResizeArray<ParseError>()
+
     use input =
-        new InputStream(
-            new MemoryStream(Encoding.UTF8.GetBytes "\u0001x"),
-            errors.Add
-        )
+        new InputStream(new MemoryStream(Encoding.UTF8.GetBytes "\u0001x"), errors.Add)
+
     let control = Rune 0x1
 
     Assert.Equal(Codepoint control, input.Next())
@@ -92,3 +91,32 @@ let ``Next replaces unpaired surrogates in BOM-marked UTF-16LE input`` (payload:
     use input = new InputStream(new MemoryStream(bytes), ignore)
 
     Assert.Equal(expected, readAll input)
+
+
+[<Fact>]
+let ``Peek works`` () =
+    use input = streamOf "abc"
+
+    Assert.Equal(Codepoint(Rune 'a'), input.Peek())
+    Assert.Equal(Codepoint(Rune 'a'), input.Peek())
+    Assert.Equal(Codepoint(Rune 'a'), input.Next())
+    Assert.Equal(Codepoint(Rune 'b'), input.Next())
+    Assert.Equal(Codepoint(Rune 'c'), input.Peek())
+    Assert.Equal(Codepoint(Rune 'c'), input.Next())
+    Assert.Equal(EOF, input.Peek())
+    Assert.Equal(EOF, input.Next())
+
+
+[<Fact>]
+let ``Match works`` () =
+    use input = streamOf "HelloWorld"
+
+    Assert.True(input.Match("Hello", false))
+    Assert.Equal(Codepoint(Rune 'W'), input.Next())
+
+[<Fact>]
+let ``Match correctly fails`` () =
+    use input = streamOf "Goodbye"
+
+    Assert.False(input.Match("Hello", false))
+    Assert.Equal(Codepoint(Rune 'G'), input.Next())

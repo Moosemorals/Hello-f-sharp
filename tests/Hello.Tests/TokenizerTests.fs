@@ -9,10 +9,226 @@ open Hello.Parsing
 let ``Data emits NUL then EOF and reports an unexpected null`` () =
     let errors = ResizeArray<ParseError>()
     let tokens = ResizeArray<Token>()
-    use input = new InputStream(new MemoryStream([| 0uy |]), errors.Add)
-    let tokenizer = Tokenizer(input, errors.Add, tokens.Add)
+    use input = new InputStream(new MemoryStream [| 0uy |], errors.Add)
+
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
 
     tokenizer.Run()
 
     Assert.Equal<Token>([ Token.Character(Rune 0); Token.EndOfFile ], tokens)
     Assert.Equal<ParseError>([ ParseError.UnexpectedNullCharacter ], errors)
+
+
+type TagData() =
+    inherit TheoryData<string, Token list, ParseError list>()
+
+    do
+        base.Add("<", [ Token.Character(Rune '<'); Token.EndOfFile ], [ ParseError.EofBeforeTagName ])
+
+        base.Add(
+            "<7",
+            [ Token.Character(Rune '<'); Token.Character(Rune '7'); Token.EndOfFile ],
+            [ ParseError.InvalidFirstCharacterOfTagName ]
+        )
+
+        base.Add("<a>", [ Token.StartTag("a", [], false); Token.EndOfFile ], [])
+
+        base.Add(
+            "<a>b</a>",
+            [
+                Token.StartTag("a", [], false)
+                Token.Character(Rune 'b')
+                Token.EndTag("a", [])
+                Token.EndOfFile
+            ],
+            []
+        )
+
+        base.Add("<a/>", [ Token.StartTag("a", [], true); Token.EndOfFile ], [])
+        base.Add("<a b>", [ Token.StartTag("a", [ { Name = "b"; Value = "" } ], false); Token.EndOfFile ], [])
+        base.Add("<a b=c>", [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ], [])
+
+        base.Add(
+            "<a b=c\u0000d>",
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "c\uFFFDd" } ], false)
+                Token.EndOfFile
+            ],
+            [ ParseError.UnexpectedNullCharacter ]
+        )
+
+        // didn't know this - attribute names don't convert character refs
+        base.Add(
+            "<a &quot;=c>",
+            [
+                Token.StartTag("a", [ { Name = "&quot;"; Value = "c" } ], false)
+                Token.EndOfFile
+            ],
+            []
+        )
+
+        // fold case check
+        base.Add("<a B=c>", [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ], [])
+
+        base.Add("<a b='c'>", [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ], [])
+        base.Add("<a b=\"c\">", [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ], [])
+
+        base.Add(
+            "<a =c>",
+            [ Token.StartTag("a", [ { Name = "=c"; Value = "" } ], false); Token.EndOfFile ],
+            [ ParseError.UnexpectedEqualsSignBeforeAttributeName ]
+        )
+
+        base.Add(
+            "<a/b>",
+            [ Token.StartTag("a", [ { Name = "b"; Value = "" } ], false); Token.EndOfFile ],
+            [ ParseError.UnexpectedSolidusInTag ]
+        )
+
+        base.Add("</a>", [ Token.EndTag("a", []); Token.EndOfFile ], [])
+
+        base.Add(
+            "</a b>",
+            [ Token.EndTag("a", [ { Name = "b"; Value = "" } ]); Token.EndOfFile ],
+            [ ParseError.EndTagWithAttributes ]
+        )
+
+        base.Add(
+            "</a b=c>",
+            [ Token.EndTag("a", [ { Name = "b"; Value = "c" } ]); Token.EndOfFile ],
+            [ ParseError.EndTagWithAttributes ]
+        )
+
+        base.Add(
+            "<a b=c b=d>",
+            [ Token.StartTag("a", [ { Name = "b"; Value = "c" } ], false); Token.EndOfFile ],
+            [ DuplicateAttribute ]
+        )
+
+        base.Add(
+            "<a b=c d=e>",
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "c" }; { Name = "d"; Value = "e" } ], false)
+                Token.EndOfFile
+            ],
+            []
+        )
+
+        // Character reference tests
+        base.Add("&#65;", [ Token.Character(Rune 'A'); Token.EndOfFile ], [])
+        base.Add("&#x41;", [ Token.Character(Rune 0x41); Token.EndOfFile ], [])
+        base.Add("&#x4a;", [ Token.Character(Rune 0x4a); Token.EndOfFile ], [])
+        base.Add("&#x4A;", [ Token.Character(Rune 0x4a); Token.EndOfFile ], [])
+        base.Add("&quot;", [ Token.Character(Rune '"'); Token.EndOfFile ], [])
+        base.Add("&quot", [ Token.Character(Rune '"'); Token.EndOfFile ], [ MissingSemicolonAfterCharacterReference ])
+        base.Add("&QUOT", [ Token.Character(Rune '"'); Token.EndOfFile ], [ MissingSemicolonAfterCharacterReference ])
+
+        base.Add(
+            "<a b=&quot;>",
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "\"" } ], false)
+                Token.EndOfFile
+            ],
+            []
+        )
+
+        base.Add(
+            "<a b=&quo>",
+            [
+                Token.StartTag("a", [ { Name = "b"; Value = "&quo" } ], false)
+                Token.EndOfFile
+            ],
+            []
+        )
+
+
+        base.Add(
+            "&QUOTX",
+            [ Character(Rune '"'); Character(Rune 'X'); EndOfFile ],
+            [ MissingSemicolonAfterCharacterReference ]
+        )
+
+        base.Add("&Q", [ Token.Character(Rune '&'); Token.Character(Rune 'Q'); Token.EndOfFile ], [])
+
+        base.Add(
+            "&Q;",
+            [
+                Token.Character(Rune '&')
+                Token.Character(Rune 'Q')
+                Token.Character(Rune ';')
+                Token.EndOfFile
+            ],
+            [ UnknownNamedCharacterReference ]
+        )
+
+[<Theory>]
+[<ClassData(typeof<TagData>)>]
+let ``open a tag with attributes doesn't catch fire``
+    (raw: string, expectedTokens: Token list, expectedErrors: ParseError list)
+    =
+
+    let errors = ResizeArray<ParseError>()
+    let tokens = ResizeArray<Token>()
+
+    use input =
+        new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
+
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
+
+    tokenizer.Run()
+
+    Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
+    Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
+
+(*
+
+{"description": "Undefined named entity in a double-quoted attribute value ending in semicolon and whose name starts with a known entity name.",
+"input":"<h a=\"&noti;\">",
+"output": [["StartTag", "h", {"a": "&noti;"}]]},
+
+*)
+
+let stringToTokens (s: string) = s.EnumerateRunes() |> Seq.map Character
+
+[<Fact>]
+let ``A specific test that's been isolated`` () =
+    let raw = "<h a=\"&noti;\""
+
+    let expectedTokens =
+        [ StartTag("h", [ { Name = "a"; Value = "&noti;" } ], false); Token.EndOfFile ]
+
+    let expectedErrors: ParseError list = []
+
+    let errors = ResizeArray<ParseError>()
+    let tokens = ResizeArray<Token>()
+
+    use input =
+        new InputStream(new MemoryStream(Encoding.UTF8.GetBytes raw), errors.Add)
+
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
+
+    tokenizer.Run()
+
+    Assert.Equal<Token>(expectedTokens, tokens |> List.ofSeq)
+    Assert.Equal<ParseError>(expectedErrors, errors |> List.ofSeq)
