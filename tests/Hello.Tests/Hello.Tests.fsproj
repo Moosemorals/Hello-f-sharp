@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <Compile Include="TestNames.fs" />
     <Compile Include="InputStreamTests.fs" />
     <Compile Include="TokenizerTests.fs" />
+    <Compile Include="Html5libTokenizerTests.fs" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(RunHtml5libTests)' == 'true'">
-    <Compile Include="Html5libTokenizerTests.fs" />
+  <ItemGroup>
     <None Include="..\html5lib-tests\tokenizer\*.test"
           LinkBase="html5lib-tests\tokenizer"
           CopyToOutputDirectory="PreserveNewest" />

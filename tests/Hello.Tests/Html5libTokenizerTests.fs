@@ -50,26 +50,64 @@ let private isDoubleEscaped (t: JsonElement) =
     | true, v -> v.GetBoolean()
     | _ -> false
 
-// The tokenizer cannot yet start in a non-Data state, and doubleEscaped inputs carry
-// lone surrogates that neither UTF-8 nor Rune can represent.
-let private isSupported (t: JsonElement) (state: string) =
-    state = "Data state" && not (isDoubleEscaped t)
+// Cases whose state has no entry here are reported as ignored, so add states as they're implemented.
+let private tokenizerState (name: string) : (Tokenizer -> unit -> Step) option =
+    match name with
+    | "Data state" -> Some(fun t -> t.DataState)
+    | _ -> None
 
-let private cases (supported: bool) : seq<obj[]> =
+let private hasLastStartTag (t: JsonElement) =
+    fst (t.TryGetProperty "lastStartTag")
+
+// doubleEscaped inputs carry lone surrogates that neither UTF-8 nor Rune can represent, and the
+// tokenizer has no way to seed the last start tag needed for "appropriate end tag" checks.
+let private isSupported (t: JsonElement) (state: string) =
+    (tokenizerState state).IsSome && not (isDoubleEscaped t) && not (hasLastStartTag t)
+
+// Most '.' and '+' in descriptions are a trailing full stop or "U+XXXX" notation; rewriting those
+// readably leaves TestNames.displayArg to escape only the few that are part of the HTML being tested.
+let private describe (description: string) =
+    let codePoint (m: RegularExpressions.Match) =
+        let hex = m.Groups[1].Value.ToUpperInvariant()
+
+        if hex.Length <= 4 then
+            "\\u" + hex.PadLeft(4, '0')
+        else
+            "\\U" + hex.PadLeft(8, '0')
+
+    let withoutStop =
+        if description.EndsWith '.' then
+            description[.. description.Length - 2]
+        else
+            description
+
+    RegularExpressions.Regex.Replace(withoutStop, @"U\+([0-9A-Fa-f]{4,6})", codePoint)
+
+let private cases (supported: bool) : seq<TestCaseData> =
     seq {
+        if not (Directory.Exists testsDir) then
+            failwith $"html5lib fixtures not found at {testsDir}; run 'git submodule update --init'."
+
         for path in Directory.GetFiles(testsDir, "*.test") |> Array.sort do
             let file = Path.GetFileName path
 
             for index, t in Array.indexed (loadTests file) do
                 for state in initialStates t do
                     if isSupported t state = supported then
-                        yield
-                            [|
-                                box file
-                                box index
-                                box state
-                                box (t.GetProperty("description").GetString())
-                            |]
+                        let description = t.GetProperty("description").GetString() |> describe
+
+                        let stateLabel =
+                            if state = "Data state" then
+                                ""
+                            else
+                                state.Replace(" state", "") + ": "
+
+                        // The '.' makes Ionide nest cases under their fixture file; indexes are padded so
+                        // the alphabetical tree order matches file order.
+                        let name =
+                            $"{Path.GetFileNameWithoutExtension file}.{index:D4} {stateLabel}{TestNames.displayArg description}"
+
+                        yield TestCaseData(file, index, state).SetName(name)
     }
 
 let supportedCases () = cases true
@@ -135,7 +173,7 @@ let private errorCode (e: ParseError) =
 
     sb.ToString()
 
-let private run (file: string) (index: int) =
+let private run (file: string) (index: int) (initialState: string) =
     let t = (loadTests file)[index]
 
     let expectedTokens =
@@ -153,14 +191,18 @@ let private run (file: string) (index: int) =
     let bytes = Encoding.UTF8.GetBytes(t.GetProperty("input").GetString())
     use input = new InputStream(new MemoryStream(bytes), errors.Add)
 
-    Tokenizer(
-        input,
-        errors.Add,
-        (fun e ->
-            (tokens.Add e
-             None))
-    )
-        .Run()
+    let tokenizer =
+        Tokenizer(
+            input,
+            errors.Add,
+            (fun e ->
+                (tokens.Add e
+                 None))
+        )
+
+    match tokenizerState initialState with
+    | Some state -> tokenizer.Run(state tokenizer)
+    | None -> Assert.Ignore $"Initial state '{initialState}' is not implemented"
 
     // Word boundaries in spec codes don't always match PascalCase splits (e.g. "noncharacter" vs
     // NonCharacter), so match ignoring hyphens, then display the spec's spelling when it matches.
@@ -181,10 +223,10 @@ let private run (file: string) (index: int) =
 
 [<TestCaseSource(nameof supportedCases)>]
 [<Category("html5lib")>]
-let ``html5lib tokenizer`` (file: string, index: int, initialState: string, description: string) = run file index
+let ``html5lib tokenizer`` (file: string, index: int, initialState: string) = run file index initialState
 
 [<TestCaseSource(nameof unsupportedCases)>]
 [<Category("html5lib")>]
-[<Ignore("Needs non-Data initial states or lone-surrogate (doubleEscaped) support")>]
-let ``html5lib tokenizer (unsupported)`` (file: string, index: int, initialState: string, description: string) =
-    run file index
+[<Ignore("Needs an unimplemented initial state, lastStartTag, or lone-surrogate (doubleEscaped) support")>]
+let ``html5lib tokenizer (unsupported)`` (file: string, index: int, initialState: string) =
+    run file index initialState

@@ -26,11 +26,11 @@ let ``Data emits NUL then EOF and reports an unexpected null`` () =
     Assert.That(Array.ofSeq errors, Is.EqualTo<ParseError>([| ParseError.UnexpectedNullCharacter |]))
 
 
-let tagCases: obj[] list =
-    let cases = ResizeArray<obj[]>()
+let tagCases: TestCaseData list =
+    let cases = ResizeArray<TestCaseData>()
 
     let add (raw: string, tokens: Token list, errors: ParseError list) =
-        cases.Add [| box raw; box tokens; box errors |]
+        cases.Add(TestCaseData(raw, tokens, errors).SetArgDisplayNames(TestNames.displayArg raw))
 
     do
         add("<", [ Token.Character(Rune '<'); Token.EndOfFile ], [ ParseError.EofBeforeTagName ])
