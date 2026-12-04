@@ -5,9 +5,12 @@ open System.Collections.Generic
 open Hello.Parsing.Unicode
 open System
 
+[<Struct>]
+type private PushbackRune = { Rune: Rune; Checked: bool }
+
 type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
 
-    let pushbackStack = Stack<Rune>()
+    let pushbackStack = Stack<PushbackRune>()
     let mutable lookaheadRune: Rune option = None
     let reader = new System.IO.StreamReader(source, System.Text.Encoding.UTF8)
 
@@ -33,7 +36,7 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
         elif IsControl r && not (IsAsciiWhitespace r) && not (IsNull r) then
             onError ControlCharacterInInputStream
 
-    member this.Next() : Rune option =
+    let readEntry () : PushbackRune option =
         if pushbackStack.Count > 0 then
             Some(pushbackStack.Pop())
         else
@@ -44,29 +47,39 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
                 | Some next when next <> Rune '\n' -> lookaheadRune <- Some next
                 | _ -> ()
 
-                Some(Rune '\n')
-            | Some r ->
-                checkRune r
-                Some r
+                Some { Rune = Rune '\n'; Checked = true }
+            | Some r -> Some { Rune = r; Checked = false }
 
-    member this.Peek() =
-        match this.Next() with
-        | Some r ->
-            pushbackStack.Push r
-            Some r
+    let commit e =
+        if not e.Checked then checkRune e.Rune
+        e.Rune
+
+    member this.Next() =
+        match readEntry() with
+        | Some e -> Some(commit e)
         | None -> None
 
-    member this.PushBack(rune: Rune) : unit = pushbackStack.Push rune
+    member this.Peek() =
+        match readEntry() with
+        | Some r ->
+            pushbackStack.Push r
+            Some r.Rune
+        | None -> None
+
+    member this.PushBack(rune: Rune) : unit = pushbackStack.Push {Rune =rune; Checked = true }
 
     member this.Match(pattern: string, isCaseSensitve: bool) =
         let patternRunes = pattern.EnumerateRunes() |> List.ofSeq
-        let consumed = ResizeArray<Rune>()
+        let consumed = ResizeArray<PushbackRune>()
 
         let rec loop i =
             if i >= pattern.Length then
+                // Found a match
+                for e in consumed do
+                    commit e |> ignore
                 true
             else
-                let c = this.Next()
+                let c = readEntry()
 
                 match c with
                 | None ->
@@ -80,7 +93,7 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
                     if
                         patternRunes[i]
                             .Equals(
-                                r,
+                                r.Rune,
                                 if isCaseSensitve then
                                     StringComparison.Ordinal
                                 else
