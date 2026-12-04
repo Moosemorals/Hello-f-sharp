@@ -54,6 +54,7 @@ let private isDoubleEscaped (t: JsonElement) =
 let private tokenizerState (name: string) : (Tokenizer -> unit -> Step) option =
     match name with
     | "Data state" -> Some(fun t -> t.DataState)
+    | "RCDATA state" -> Some(fun t -> t.RCDataState)
     | _ -> None
 
 let private hasLastStartTag (t: JsonElement) =
