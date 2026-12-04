@@ -5,7 +5,7 @@ open System.Collections.Concurrent
 open System.IO
 open System.Text
 open System.Text.Json
-open Xunit
+open NUnit.Framework
 open Hello.Parsing
 
 type Tok =
@@ -174,17 +174,17 @@ let private run (file: string) (index: int) =
         |> List.tryFind (fun x -> normalise x = normalise code)
         |> Option.defaultValue code
 
-    Assert.Equal<Tok list>(expectedTokens, tokens |> Seq.choose toTok |> coalesce)
+    // Arrays rather than F# lists: NUnit compares lists via IStructuralEquatable and omits the element diff.
+    Assert.That(tokens |> Seq.choose toTok |> coalesce |> Array.ofList, Is.EqualTo<Tok>(Array.ofList expectedTokens))
     // Locations aren't compared because ParseError doesn't carry line/col yet.
-    Assert.Equal<string list>(expectedErrors, errors |> Seq.map toSpecCode |> List.ofSeq)
+    Assert.That(errors |> Seq.map toSpecCode |> Array.ofSeq, Is.EqualTo<string>(Array.ofList expectedErrors))
 
-[<Theory>]
-[<MemberData(nameof supportedCases)>]
-[<Trait("Category", "html5lib")>]
+[<TestCaseSource(nameof supportedCases)>]
+[<Category("html5lib")>]
 let ``html5lib tokenizer`` (file: string, index: int, initialState: string, description: string) = run file index
 
-[<Theory(Skip = "Needs non-Data initial states or lone-surrogate (doubleEscaped) support")>]
-[<MemberData(nameof unsupportedCases)>]
-[<Trait("Category", "html5lib")>]
+[<TestCaseSource(nameof unsupportedCases)>]
+[<Category("html5lib")>]
+[<Ignore("Needs non-Data initial states or lone-surrogate (doubleEscaped) support")>]
 let ``html5lib tokenizer (unsupported)`` (file: string, index: int, initialState: string, description: string) =
     run file index

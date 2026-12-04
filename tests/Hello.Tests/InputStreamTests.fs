@@ -2,29 +2,29 @@ module InputStreamTests
 
 open System.IO
 open System.Text
-open Xunit
+open NUnit.Framework
 open Hello.Parsing
 
 let private streamOf (s: string) =
     new InputStream(new MemoryStream(Encoding.UTF8.GetBytes s), ignore)
 
-[<Fact>]
+[<Test>]
 let ``Next returns code points in order then None`` () =
     use input = streamOf "ab"
 
-    Assert.Equal(Some(Rune 'a'), input.Next())
-    Assert.Equal(Some(Rune 'b'), input.Next())
-    Assert.Equal(None, input.Next())
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'a')))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'b')))
+    Assert.That(input.Next(), Is.EqualTo(None))
 
-[<Fact>]
+[<Test>]
 let ``PushBack returns pushed runes before the stream, last in first out`` () =
     use input = streamOf "c"
     input.PushBack(Rune 'a')
     input.PushBack(Rune 'b')
 
-    Assert.Equal(Some(Rune 'b'), input.Next())
-    Assert.Equal(Some(Rune 'a'), input.Next())
-    Assert.Equal(Some(Rune 'c'), input.Next())
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'b')))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'a')))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'c')))
 
 let private readAll (input: InputStream) =
     let rec loop (acc: StringBuilder) =
@@ -34,28 +34,27 @@ let private readAll (input: InputStream) =
 
     loop (StringBuilder())
 
-[<Theory>]
-[<InlineData("a\nb", "a\nb")>]
-[<InlineData("a\rb", "a\nb")>]
-[<InlineData("a\r\nb", "a\nb")>]
-[<InlineData("\r", "\n")>]
-[<InlineData("\r\n", "\n")>]
-[<InlineData("\n\r", "\n\n")>]
-[<InlineData("\n\n", "\n\n")>]
-[<InlineData("\r\r", "\n\n")>]
-[<InlineData("\r\r\n", "\n\n")>]
-[<InlineData("\r\n\r", "\n\n")>]
-[<InlineData("\r\n\n", "\n\n")>]
-[<InlineData("\n\r\n", "\n\n")>]
-[<InlineData("\r\n\r\n", "\n\n")>]
-[<InlineData("\r\r\r", "\n\n\n")>]
-[<InlineData("a\r\r\nb\rc\nd", "a\n\nb\nc\nd")>]
+[<TestCase("a\nb", "a\nb")>]
+[<TestCase("a\rb", "a\nb")>]
+[<TestCase("a\r\nb", "a\nb")>]
+[<TestCase("\r", "\n")>]
+[<TestCase("\r\n", "\n")>]
+[<TestCase("\n\r", "\n\n")>]
+[<TestCase("\n\n", "\n\n")>]
+[<TestCase("\r\r", "\n\n")>]
+[<TestCase("\r\r\n", "\n\n")>]
+[<TestCase("\r\n\r", "\n\n")>]
+[<TestCase("\r\n\n", "\n\n")>]
+[<TestCase("\n\r\n", "\n\n")>]
+[<TestCase("\r\n\r\n", "\n\n")>]
+[<TestCase("\r\r\r", "\n\n\n")>]
+[<TestCase("a\r\r\nb\rc\nd", "a\n\nb\nc\nd")>]
 let ``Next normalises CR and CRLF line endings to LF`` (input: string, expected: string) =
     use stream = streamOf input
 
-    Assert.Equal(expected, readAll stream)
+    Assert.That(readAll stream, Is.EqualTo(expected))
 
-[<Fact>]
+[<Test>]
 let ``Pushed back runes are not checked a second time`` () =
     let errors = ResizeArray<ParseError>()
 
@@ -64,59 +63,58 @@ let ``Pushed back runes are not checked a second time`` () =
 
     let control = Rune 0x1
 
-    Assert.Equal(Some control, input.Next())
-    Assert.Equal<ParseError>([ ParseError.ControlCharacterInInputStream ], errors)
+    Assert.That(input.Next(), Is.EqualTo(Some control))
+    Assert.That(Array.ofSeq errors, Is.EqualTo<ParseError>([| ParseError.ControlCharacterInInputStream |]))
 
     input.PushBack control
 
-    Assert.Equal(Some control, input.Next())
-    Assert.Equal(Some(Rune 'x'), input.Next())
-    Assert.Equal<ParseError>([ ParseError.ControlCharacterInInputStream ], errors)
+    Assert.That(input.Next(), Is.EqualTo(Some control))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'x')))
+    Assert.That(Array.ofSeq errors, Is.EqualTo<ParseError>([| ParseError.ControlCharacterInInputStream |]))
 
-[<Fact>]
+[<Test>]
 let ``Next returns one rune per supplementary character`` () =
     use input = streamOf "\U0001F600\U0010FFFFx"
 
-    Assert.Equal(Some(Rune 0x1F600), input.Next())
-    Assert.Equal(Some(Rune 0x10FFFF), input.Next())
-    Assert.Equal(Some(Rune 'x'), input.Next())
-    Assert.Equal(None, input.Next())
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 0x1F600)))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 0x10FFFF)))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'x')))
+    Assert.That(input.Next(), Is.EqualTo(None))
 
-[<Theory>]
-[<InlineData("00D8", "\uFFFD")>]
-[<InlineData("00D87800", "\uFFFDx")>]
-[<InlineData("00DC7800", "\uFFFDx")>]
+[<TestCase("00D8", "\uFFFD")>]
+[<TestCase("00D87800", "\uFFFDx")>]
+[<TestCase("00DC7800", "\uFFFDx")>]
 let ``Next replaces unpaired surrogates in BOM-marked UTF-16LE input`` (payload: string, expected: string) =
     let bytes = System.Convert.FromHexString("FFFE" + payload)
     use input = new InputStream(new MemoryStream(bytes), ignore)
 
-    Assert.Equal(expected, readAll input)
+    Assert.That(readAll input, Is.EqualTo(expected))
 
 
-[<Fact>]
+[<Test>]
 let ``Peek works`` () =
     use input = streamOf "abc"
 
-    Assert.Equal(Some(Rune 'a'), input.Peek())
-    Assert.Equal(Some(Rune 'a'), input.Peek())
-    Assert.Equal(Some(Rune 'a'), input.Next())
-    Assert.Equal(Some(Rune 'b'), input.Next())
-    Assert.Equal(Some(Rune 'c'), input.Peek())
-    Assert.Equal(Some(Rune 'c'), input.Next())
-    Assert.Equal(None, input.Peek())
-    Assert.Equal(None, input.Next())
+    Assert.That(input.Peek(), Is.EqualTo(Some(Rune 'a')))
+    Assert.That(input.Peek(), Is.EqualTo(Some(Rune 'a')))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'a')))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'b')))
+    Assert.That(input.Peek(), Is.EqualTo(Some(Rune 'c')))
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'c')))
+    Assert.That(input.Peek(), Is.EqualTo(None))
+    Assert.That(input.Next(), Is.EqualTo(None))
 
 
-[<Fact>]
+[<Test>]
 let ``Match works`` () =
     use input = streamOf "HelloWorld"
 
-    Assert.True(input.Match("Hello", false))
-    Assert.Equal(Some(Rune 'W'), input.Next())
+    Assert.That(input.Match("Hello", false), Is.True)
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'W')))
 
-[<Fact>]
+[<Test>]
 let ``Match correctly fails`` () =
     use input = streamOf "Goodbye"
 
-    Assert.False(input.Match("Hello", false))
-    Assert.Equal(Some(Rune 'G'), input.Next())
+    Assert.That(input.Match("Hello", false), Is.False)
+    Assert.That(input.Next(), Is.EqualTo(Some(Rune 'G')))
