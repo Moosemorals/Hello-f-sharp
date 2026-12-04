@@ -53,8 +53,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
     let reconsumeItem state c =
         match c with
-        | EOF -> ()
-        | Codepoint r -> input.PushBack r
+        | None -> ()
+        | Some r -> input.PushBack r
 
         Switch state
 
@@ -172,23 +172,21 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
         let buildAttributes (attributes: ResizeArray<AttributeBuilder>) : Attribute list =
 
-            let hasDuplicates =
-                attributes
-                |> Seq.countBy (fun a -> a.Name.ToString())
-                |> Seq.exists (fun (_, count) -> count > 1)
+            let results = ResizeArray<Attribute>()
+            let seen = System.Collections.Generic.HashSet<string>()
 
-            if hasDuplicates then
-                onError DuplicateAttribute
+            for attr in attributes do
+                let name = attr.Name.ToString()
+                let value = attr.Value.ToString()
 
-            attributes
-            |> Seq.map (fun a ->
-                {
-                    Name = a.Name.ToString()
-                    Value = a.Value.ToString()
-                }
-                : Attribute)
-            |> Seq.distinctBy (fun a -> a.Name)
-            |> List.ofSeq
+                if seen.Contains name then
+                    onError DuplicateAttribute
+                else
+                    seen.Add name |> ignore
+                    results.Add { Name = name; Value = value }
+
+            results |> List.ofSeq
+
 
         match t with
         | Doctype(name, publicId, systemId, forceQuirks) ->
@@ -197,7 +195,7 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | StartTag(name, attributes, selfClosing) ->
             onToken (Token.StartTag(name.ToString(), buildAttributes attributes, selfClosing))
         | EndTag(name, attributes, selfClosing) ->
-            // Sigh. html5lib-tests expects the duplicate attrbute error before end tag with attributes
+            // Sigh. html5lib-tests expects the duplicate attrbute error before end tag with attributes error
             let html5LibTestWorkaround = buildAttributes attributes
 
             if attributes.Count > 0 then
@@ -229,81 +227,81 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
     // matchers
     let (|Is|_|) (expected: Rune) item =
         match item with
-        | Codepoint c when c = expected -> Some()
+        | Some c when c = expected -> Some()
         | _ -> None
 
     let (|IsAny|_|) (expected: Rune list) item =
         match item with
-        | Codepoint c when List.contains c expected -> Some c
+        | Some c when List.contains c expected -> Some c
         | _ -> None
 
     let (|Matches|_|) predicate item =
         match item with
-        | Codepoint c when predicate c -> Some c
+        | Some c when predicate c -> Some c
         | _ -> None
 
     let (|Consume|_|) predicate item =
         match item with
-        | Codepoint c when predicate c -> Some()
+        | Some c when predicate c -> Some()
         | _ -> None
 
     // States
-    let rec DataState () : Step =
+    member this.DataState () : Step =
         let emitAndContinue c =
             emitCharacter c
             Stay
 
         match input.Next() with
-        | Is Codepoint.Ampersand -> Switch(CharacterReferenceState DataState emitCharacter false)
-        | Is Codepoint.LessThanSign -> Switch TagOpenState
-        | Is Codepoint.Null ->
+        | Is Unicode.Ampersand -> Switch(this.CharacterReferenceState this.DataState emitCharacter false)
+        | Is Unicode.LessThanSign -> Switch this.TagOpenState
+        | Is Unicode.Null ->
             onError ParseError.UnexpectedNullCharacter
-            emitAndContinue Codepoint.Null
-        | EOF ->
+            emitAndContinue Unicode.Null
+        | None ->
             emitEof ()
             Done
-        | Codepoint c -> emitAndContinue c
+        | Some c -> emitAndContinue c
 
-    and TagOpenState () : Step =
+    member this.TagOpenState () : Step =
         match input.Next() with
-        | Is Codepoint.ExclamationMark -> Switch MarkupDeclarationOpenState
-        | Is Codepoint.Solidus -> Switch EndTagOpenState
-        | Matches Codepoint.IsAsciiAlpha c ->
+        | Is Unicode.ExclamationMark -> Switch this.MarkupDeclarationOpenState
+        | Is Unicode.Solidus -> Switch this.EndTagOpenState
+        | Matches Unicode.IsAsciiAlpha c ->
             currentToken <- Some(StartTag(StringBuilder(), ResizeArray<AttributeBuilder>(), false))
-            reconsume TagNameState c
-        | Is Codepoint.QuestionMark ->
+            reconsume this.TagNameState c
+        | Is Unicode.QuestionMark ->
             tempBuffer.Clear() |> ignore
-            Switch ProcessingInstructionOpenState
-        | EOF ->
+            Switch this.ProcessingInstructionOpenState
+        | None ->
             onError EofBeforeTagName
-            emitCharacter Codepoint.LessThanSign
+            emitCharacter Unicode.LessThanSign
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidFirstCharacterOfTagName
-            emitCharacter Codepoint.LessThanSign
-            reconsume DataState c
+            emitCharacter Unicode.LessThanSign
+            reconsume this.DataState c
 
-    and EndTagOpenState () : Step =
+    member this.EndTagOpenState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiAlpha c ->
+        | Matches Unicode.IsAsciiAlpha c ->
             currentToken <- Some(EndTag(StringBuilder(), ResizeArray<AttributeBuilder>(), false))
-            reconsume TagNameState c
-        | Is Codepoint.GreaterThanSign ->
+            reconsume this.TagNameState c
+        | Is Unicode.GreaterThanSign ->
             onError MissingEndTagName
-            Switch DataState
-        | EOF ->
+            Switch this.DataState
+        | None ->
             onError EofBeforeTagName
-            emitCharacter Codepoint.LessThanSign
-            emitCharacter Codepoint.Solidus
+            emitCharacter Unicode.LessThanSign
+            emitCharacter Unicode.Solidus
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidFirstCharacterOfTagName
             currentToken <- Some(Comment(StringBuilder()))
-            reconsume BogusCommentState c
+            reconsume this.BogusCommentState c
 
-    and TagNameState () : Step =
+    member this.TagNameState () : Step =
         let appendCharToTagName (c: Rune) =
             match currentToken with
             | Some(StartTag(name, _, _))
@@ -314,335 +312,335 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
                 )
 
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Matches Codepoint.IsAsciiUpperAlpha c ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | Is Unicode.Solidus -> Switch this.SelfClosingStartTagState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Matches Unicode.IsAsciiUpperAlpha c ->
             appendCharToTagName (Rune(c.Value + 0x20))
             Stay
-        | Is Codepoint.Null ->
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendCharToTagName Codepoint.ReplacementChar
+            appendCharToTagName Unicode.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendCharToTagName c
             Stay
 
-    and BeforeAttributeNameState () : Step =
+    member this.BeforeAttributeNameState () : Step =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
-        | EOF -> Switch AfterAttributeNameState
-        | Is Codepoint.EqualsSign ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | IsAny [ Unicode.Solidus; Unicode.GreaterThanSign ] c -> reconsume this.AfterAttributeNameState c
+        | None -> Switch this.AfterAttributeNameState
+        | Is Unicode.EqualsSign ->
             onError UnexpectedEqualsSignBeforeAttributeName
             startNewattribute ()
-            appendToAttributeName Codepoint.EqualsSign
-            Switch AttributeNameState
-        | Codepoint c ->
+            appendToAttributeName Unicode.EqualsSign
+            Switch this.AttributeNameState
+        | Some c ->
             startNewattribute () |> ignore
-            reconsume AttributeNameState c
+            reconsume this.AttributeNameState c
 
-    and AttributeNameState () : Step =
+    member this.AttributeNameState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace c
-        | IsAny [ Codepoint.Solidus; Codepoint.GreaterThanSign ] c -> reconsume AfterAttributeNameState c
-        | EOF -> Switch AfterAttributeNameState
-        | Is Codepoint.EqualsSign -> Switch BeforeAttributeValueState
-        | Is Codepoint.Null ->
+        | Matches Unicode.IsAsciiWhitespace c
+        | IsAny [ Unicode.Solidus; Unicode.GreaterThanSign ] c -> reconsume this.AfterAttributeNameState c
+        | None -> Switch this.AfterAttributeNameState
+        | Is Unicode.EqualsSign -> Switch this.BeforeAttributeValueState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToAttributeName Codepoint.ReplacementChar
+            appendToAttributeName Unicode.ReplacementChar
             Stay
-        | Matches Codepoint.IsAsciiUpperAlpha c ->
+        | Matches Unicode.IsAsciiUpperAlpha c ->
             appendToAttributeName (Rune(c.Value + 0x20))
             Stay
-        | IsAny [ Codepoint.QuotationMark; Codepoint.Apostrophe; Codepoint.LessThanSign ] c ->
+        | IsAny [ Unicode.QuotationMark; Unicode.Apostrophe; Unicode.LessThanSign ] c ->
             onError UnexpectedCharacterInAttributeName
             appendToAttributeName c
             Stay
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeName c
             Stay
 
-    and AfterAttributeNameState () : Step =
+    member this.AfterAttributeNameState () : Step =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
-        | Is Codepoint.EqualsSign -> Switch BeforeAttributeValueState
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.Solidus -> Switch this.SelfClosingStartTagState
+        | Is Unicode.EqualsSign -> Switch this.BeforeAttributeValueState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             startNewattribute () |> ignore
-            reconsume AttributeNameState c
+            reconsume this.AttributeNameState c
 
-    and BeforeAttributeValueState () : Step =
+    member this.BeforeAttributeValueState () : Step =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.QuotationMark -> Switch AttributeValueDoubleQuotedState
-        | Is Codepoint.Apostrophe -> Switch AttributeValueSingleQuotedState
-        | Is Codepoint.GreaterThanSign ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.QuotationMark -> Switch this.AttributeValueDoubleQuotedState
+        | Is Unicode.Apostrophe -> Switch this.AttributeValueSingleQuotedState
+        | Is Unicode.GreaterThanSign ->
             onError MissingAttributeValue
-            switchAndEmitCurrentToken DataState
-        | item -> reconsumeItem AttributeValueUnquotedState item
+            switchAndEmitCurrentToken this.DataState
+        | item -> reconsumeItem this.AttributeValueUnquotedState item
 
-    and AttributeValueDoubleQuotedState () : Step =
+    member this.AttributeValueDoubleQuotedState () : Step =
         match input.Next() with
-        | Is Codepoint.QuotationMark -> Switch AfterAttributeValueQuotedState
-        | Is Codepoint.Ampersand ->
-            Switch(CharacterReferenceState AttributeValueDoubleQuotedState appendToAttributeValue true)
-        | Is Codepoint.Null ->
+        | Is Unicode.QuotationMark -> Switch this.AfterAttributeValueQuotedState
+        | Is Unicode.Ampersand ->
+            Switch(this.CharacterReferenceState this.AttributeValueDoubleQuotedState appendToAttributeValue true)
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToAttributeValue Codepoint.ReplacementChar
+            appendToAttributeValue Unicode.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeValue c
             Stay
 
-    and AttributeValueSingleQuotedState () : Step =
+    member this.AttributeValueSingleQuotedState () : Step =
         match input.Next() with
-        | Is Codepoint.Apostrophe -> Switch AfterAttributeValueQuotedState
-        | Is Codepoint.Ampersand ->
-            Switch(CharacterReferenceState AttributeValueSingleQuotedState appendToAttributeValue true)
-        | Is Codepoint.Null ->
+        | Is Unicode.Apostrophe -> Switch this.AfterAttributeValueQuotedState
+        | Is Unicode.Ampersand ->
+            Switch(this.CharacterReferenceState this.AttributeValueSingleQuotedState appendToAttributeValue true)
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToAttributeValue Codepoint.ReplacementChar
+            appendToAttributeValue Unicode.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeValue c
             Stay
 
-    and AttributeValueUnquotedState () : Step =
+    member this.AttributeValueUnquotedState () : Step =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | Is Codepoint.Ampersand ->
-            Switch(CharacterReferenceState AttributeValueUnquotedState appendToAttributeValue true)
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Is Codepoint.Null ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | Is Unicode.Ampersand ->
+            Switch(this.CharacterReferenceState this.AttributeValueUnquotedState appendToAttributeValue true)
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToAttributeValue Codepoint.ReplacementChar
+            appendToAttributeValue Unicode.ReplacementChar
             Stay
-        | IsAny [ Codepoint.QuotationMark
-                  Codepoint.Apostrophe
-                  Codepoint.LessThanSign
-                  Codepoint.EqualsSign
-                  Codepoint.GraveAccent ] c ->
+        | IsAny [ Unicode.QuotationMark
+                  Unicode.Apostrophe
+                  Unicode.LessThanSign
+                  Unicode.EqualsSign
+                  Unicode.GraveAccent ] c ->
             onError UnexpectedCharacterInUnquotedAttributeValue
             appendToAttributeValue c
             Stay
-        | EOF ->
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToAttributeValue c
             Stay
 
-    and AfterAttributeValueQuotedState () : Step =
+    member this.AfterAttributeValueQuotedState () : Step =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeAttributeNameState
-        | Is Codepoint.Solidus -> Switch SelfClosingStartTagState
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeAttributeNameState
+        | Is Unicode.Solidus -> Switch this.SelfClosingStartTagState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingWhitespaceBetweenAttributes
-            reconsume BeforeAttributeNameState c
+            reconsume this.BeforeAttributeNameState c
 
-    and SelfClosingStartTagState () : Step =
+    member this.SelfClosingStartTagState () : Step =
         match input.Next() with
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.GreaterThanSign ->
             setSelfClosing ()
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInTag
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError UnexpectedSolidusInTag
-            reconsume BeforeAttributeNameState c
+            reconsume this.BeforeAttributeNameState c
 
-    and BogusCommentState () : Step =
+    member this.BogusCommentState () : Step =
         match input.Next() with
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             emitCurrentToken ()
             emitEof ()
             Done
-        | Is Codepoint.Null ->
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToCommentData Codepoint.ReplacementChar
+            appendToCommentData Unicode.ReplacementChar
             Stay
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData c
             Stay
 
-    and MarkupDeclarationOpenState () : Step =
+    member this.MarkupDeclarationOpenState () : Step =
         if input.Match("--", false) then
             currentToken <- Some(Comment(StringBuilder()))
-            Switch CommentStartState
+            Switch this.CommentStartState
         elif input.Match("DOCTYPE", false) then
-            Switch DoctypeState
+            Switch this.DoctypeState
         elif input.Match("[CDATA[", true) then
             // Need to reach into the parser to get adjusted current node
             onError CdataInHtmlContent
             currentToken <- Some(Comment(StringBuilder "[CDATA["))
-            Switch BogusCommentState
+            Switch this.BogusCommentState
         else
             onError IncorrectlyOpenedComment
             currentToken <- Some(Comment(StringBuilder()))
-            Switch BogusCommentState
+            Switch this.BogusCommentState
 
-    and CommentStartState () =
+    member this.CommentStartState () =
         match input.Next() with
-        | Is Codepoint.HyphenMinus -> Switch CommentStartDashState
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.HyphenMinus -> Switch this.CommentStartDashState
+        | Is Unicode.GreaterThanSign ->
             onError AbruptClosingOfEmptyComment
-            switchAndEmitCurrentToken DataState
-        | item -> reconsumeItem CommentState item
+            switchAndEmitCurrentToken this.DataState
+        | item -> reconsumeItem this.CommentState item
 
-    and CommentStartDashState () =
+    member this.CommentStartDashState () =
         match input.Next() with
-        | Is Codepoint.HyphenMinus -> Switch CommentEndState
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.HyphenMinus -> Switch this.CommentEndState
+        | Is Unicode.GreaterThanSign ->
             onError AbruptClosingOfEmptyComment
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInComment
-            switchAndEmitCurrentToken DataState
-        | Codepoint c ->
-            appendToCommentData Codepoint.HyphenMinus
-            reconsume CommentState c
+            switchAndEmitCurrentToken this.DataState
+        | Some c ->
+            appendToCommentData Unicode.HyphenMinus
+            reconsume this.CommentState c
 
-    and CommentState () =
+    member this.CommentState () =
         match input.Next() with
-        | Is Codepoint.LessThanSign ->
-            appendToCommentData Codepoint.LessThanSign
-            Switch CommentLessThanSignState
-        | Is Codepoint.HyphenMinus -> Switch CommentEndDashState
-        | Is Codepoint.Null ->
+        | Is Unicode.LessThanSign ->
+            appendToCommentData Unicode.LessThanSign
+            Switch this.CommentLessThanSignState
+        | Is Unicode.HyphenMinus -> Switch this.CommentEndDashState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToCommentData Codepoint.ReplacementChar
+            appendToCommentData Unicode.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToCommentData c
             Stay
 
-    and CommentLessThanSignState () =
+    member this.CommentLessThanSignState () =
         match input.Next() with
-        | Is Codepoint.ExclamationMark ->
-            appendToCommentData Codepoint.ExclamationMark
-            Switch CommentLessThanSignBangState
-        | Is Codepoint.LessThanSign ->
-            appendToCommentData Codepoint.LessThanSign
+        | Is Unicode.ExclamationMark ->
+            appendToCommentData Unicode.ExclamationMark
+            Switch this.CommentLessThanSignBangState
+        | Is Unicode.LessThanSign ->
+            appendToCommentData Unicode.LessThanSign
             Stay
-        | item -> reconsumeItem CommentState item
+        | item -> reconsumeItem this.CommentState item
 
-    and CommentLessThanSignBangState () =
+    member this.CommentLessThanSignBangState () =
         match input.Next() with
-        | Is Codepoint.HyphenMinus -> Switch CommentLessThanSignBangDashState
-        | item -> reconsumeItem CommentState item
+        | Is Unicode.HyphenMinus -> Switch this.CommentLessThanSignBangDashState
+        | item -> reconsumeItem this.CommentState item
 
-    and CommentLessThanSignBangDashState () =
+    member this.CommentLessThanSignBangDashState () =
         match input.Next() with
-        | Is Codepoint.HyphenMinus -> Switch CommentLessThanSignBangDashDashState
-        | item -> reconsumeItem CommentEndDashState item
+        | Is Unicode.HyphenMinus -> Switch this.CommentLessThanSignBangDashDashState
+        | item -> reconsumeItem this.CommentEndDashState item
 
-    and CommentLessThanSignBangDashDashState () =
+    member this.CommentLessThanSignBangDashDashState () =
         match input.Next() with
-        | Is Codepoint.GreaterThanSign -> reconsume CommentEndState Codepoint.GreaterThanSign
-        | EOF -> Switch CommentEndState
-        | Codepoint c ->
+        | Is Unicode.GreaterThanSign -> reconsume this.CommentEndState Unicode.GreaterThanSign
+        | None -> Switch this.CommentEndState
+        | Some c ->
             onError NestedComment
-            reconsume CommentEndState c
+            reconsume this.CommentEndState c
 
-    and CommentEndDashState () =
+    member this.CommentEndDashState () =
         match input.Next() with
-        | Is Codepoint.HyphenMinus -> Switch CommentEndState
-        | EOF ->
+        | Is Unicode.HyphenMinus -> Switch this.CommentEndState
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
-            appendToCommentData Codepoint.HyphenMinus
-            reconsume CommentState c
+        | Some c ->
+            appendToCommentData Unicode.HyphenMinus
+            reconsume this.CommentState c
 
-    and CommentEndState () =
+    member this.CommentEndState () =
         match input.Next() with
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Is Codepoint.ExclamationMark -> Switch CommentEndBangState
-        | Is Codepoint.HyphenMinus ->
-            appendToCommentData Codepoint.HyphenMinus
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Is Unicode.ExclamationMark -> Switch this.CommentEndBangState
+        | Is Unicode.HyphenMinus ->
+            appendToCommentData Unicode.HyphenMinus
             Stay
-        | EOF ->
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
-            appendToCommentData Codepoint.HyphenMinus
-            appendToCommentData Codepoint.HyphenMinus
-            reconsume CommentState c
+        | Some c ->
+            appendToCommentData Unicode.HyphenMinus
+            appendToCommentData Unicode.HyphenMinus
+            reconsume this.CommentState c
 
-    and CommentEndBangState () =
+    member this.CommentEndBangState () =
         match input.Next() with
-        | Is Codepoint.HyphenMinus ->
-            appendToCommentData Codepoint.HyphenMinus
-            appendToCommentData Codepoint.HyphenMinus
-            appendToCommentData Codepoint.ExclamationMark
-            Switch CommentEndDashState
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.HyphenMinus ->
+            appendToCommentData Unicode.HyphenMinus
+            appendToCommentData Unicode.HyphenMinus
+            appendToCommentData Unicode.ExclamationMark
+            Switch this.CommentEndDashState
+        | Is Unicode.GreaterThanSign ->
             onError IncorrectlyClosedComment
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInComment
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
-            appendToCommentData Codepoint.HyphenMinus
-            appendToCommentData Codepoint.HyphenMinus
-            appendToCommentData Codepoint.ExclamationMark
-            reconsume CommentState c
+        | Some c ->
+            appendToCommentData Unicode.HyphenMinus
+            appendToCommentData Unicode.HyphenMinus
+            appendToCommentData Unicode.ExclamationMark
+            reconsume this.CommentState c
 
-    and ProcessingInstructionOpenState () : Step =
+    member this.ProcessingInstructionOpenState () : Step =
         match input.Next() with
-        | Matches Codepoint.IsAsciiAlpha c
-        | IsAny [ Codepoint.LowLine ] c -> reconsume ProcessInstructionTargetState c
-        | EOF ->
+        | Matches Unicode.IsAsciiAlpha c
+        | IsAny [ Unicode.LowLine ] c -> reconsume this.ProcessInstructionTargetState c
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidFirstCharacterOfProcessingInstructionTarget
             convertTempBufferToAComment ()
-            reconsume BogusCommentState c
+            reconsume this.BogusCommentState c
 
-    and ProcessInstructionTargetState () =
+    member this.ProcessInstructionTargetState () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiWhitespace c
-        | IsAny [ Codepoint.QuestionMark; Codepoint.GreaterThanSign ] c ->
+        | Matches Unicode.IsAsciiWhitespace c
+        | IsAny [ Unicode.QuestionMark; Unicode.GreaterThanSign ] c ->
             let target = tempBuffer.ToString()
 
             if
@@ -651,403 +649,402 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             then
                 onError DisallowedProcessingInstructionTarget
                 convertTempBufferToAComment ()
-                reconsume BogusCommentState c
+                reconsume this.BogusCommentState c
             else
                 currentToken <- Some(ProcessingInstruction(target, StringBuilder()))
-                reconsume AfterProcessingInstructionTargetState c
-        | Matches Codepoint.IsAsciiAlphanumeric c
-        | IsAny [ Codepoint.HyphenMinus; Codepoint.LowLine ] c ->
+                reconsume this.AfterProcessingInstructionTargetState c
+        | Matches Unicode.IsAsciiAlphanumeric c
+        | IsAny [ Unicode.HyphenMinus; Unicode.LowLine ] c ->
             tempBuffer.Append c |> ignore
             Stay
-        | EOF ->
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError InvalidProcessingInstructionTarget
             convertTempBufferToAComment ()
-            reconsume BogusCommentState c
+            reconsume this.BogusCommentState c
 
-    and AfterProcessingInstructionTargetState () =
+    member this.AfterProcessingInstructionTargetState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | item -> reconsumeItem ProcessingInstructionDataState item
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | item -> reconsumeItem this.ProcessingInstructionDataState item
 
-
-    and ProcessingInstructionDataState () =
+    member this.ProcessingInstructionDataState () =
         match input.Next() with
-        | Is Codepoint.QuestionMark -> Switch ProcessingInstructionQuestionableState
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Is Unicode.QuestionMark -> Switch this.ProcessingInstructionQuestionableState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToProccessingInstructionData c
             Stay
 
-    and ProcessingInstructionQuestionableState () =
+    member this.ProcessingInstructionQuestionableState () =
         match input.Next() with
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInProcessingInstruction
             emitEof ()
             Done
-        | Codepoint c ->
-            appendToProccessingInstructionData Codepoint.QuestionMark
-            reconsume ProcessingInstructionDataState c
+        | Some c ->
+            appendToProccessingInstructionData Unicode.QuestionMark
+            reconsume this.ProcessingInstructionDataState c
 
-    and DoctypeState () =
+    member this.DoctypeState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypeNameState
-        | Is Codepoint.GreaterThanSign -> reconsume BeforeDoctypeNameState Codepoint.GreaterThanSign
-        | EOF ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeDoctypeNameState
+        | Is Unicode.GreaterThanSign -> reconsume this.BeforeDoctypeNameState Unicode.GreaterThanSign
+        | None ->
             onError EofInDoctype
-            currentToken <- Some(Doctype(None, None, None, false))
+            currentToken <- Some(Doctype(None, None, None, true))
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingWhitespaceBeforeDoctypeName
-            reconsume BeforeDoctypeNameState c
+            reconsume this.BeforeDoctypeNameState c
 
-    and BeforeDoctypeNameState () =
+    member this.BeforeDoctypeNameState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Matches Codepoint.IsAsciiUpperAlpha c ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Matches Unicode.IsAsciiUpperAlpha c ->
             currentToken <- Some(Doctype(Some(StringBuilder().Append(Rune(c.Value + 0x20))), None, None, false))
-            Switch DoctypeNameState
-        | Is Codepoint.Null ->
+            Switch this.DoctypeNameState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            currentToken <- Some(Doctype(Some(StringBuilder().Append Codepoint.ReplacementChar), None, None, false))
-            Switch DoctypeNameState
-        | Is Codepoint.GreaterThanSign ->
+            currentToken <- Some(Doctype(Some(StringBuilder().Append Unicode.ReplacementChar), None, None, false))
+            Switch this.DoctypeNameState
+        | Is Unicode.GreaterThanSign ->
             onError MissingDoctypeName
             currentToken <- Some(Doctype(None, None, None, true))
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             currentToken <- Some(Doctype(None, None, None, true))
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             let name = StringBuilder()
             name.Append c |> ignore
             currentToken <- Some(Doctype(Some name, None, None, false))
-            Switch DoctypeNameState
+            Switch this.DoctypeNameState
 
-    and DoctypeNameState () =
+    member this.DoctypeNameState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch AfterDoctypeNameState
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Matches Codepoint.IsAsciiUpperAlpha c ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.AfterDoctypeNameState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Matches Unicode.IsAsciiUpperAlpha c ->
             appendToDoctypeName (Rune(c.Value + 0x20))
             Stay
-        | Is Codepoint.Null ->
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToDoctypeName Codepoint.ReplacementChar
+            appendToDoctypeName Unicode.ReplacementChar
             Stay
-        | EOF ->
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypeName c
             Stay
 
-    and AfterDoctypeNameState () =
+    member this.AfterDoctypeNameState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             input.PushBack c
 
             if input.Match("PUBLIC", false) then
-                Switch AfterDoctypePublicKeywordState
+                Switch this.AfterDoctypePublicKeywordState
             elif input.Match("SYSTEM", false) then
-                Switch AfterDoctypeSystemKeywordState
+                Switch this.AfterDoctypeSystemKeywordState
             else
                 onError InvalidCharacterSequenceAfterDoctypeName
                 setForceQuirks true
-                Switch BogusDoctypeState
+                Switch this.BogusDoctypeState
 
-    and AfterDoctypePublicKeywordState () =
+    member this.AfterDoctypePublicKeywordState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypePublicIdentifierState
-        | Is Codepoint.QuotationMark ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeDoctypePublicIdentifierState
+        | Is Unicode.QuotationMark ->
             onError MissingWhitespaceAfterDoctypePublicKeyword
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierDoubleQuotedState
-        | Is Codepoint.Apostrophe ->
+            Switch this.DoctypePublicIdentifierDoubleQuotedState
+        | Is Unicode.Apostrophe ->
             onError MissingWhitespaceAfterDoctypePublicKeyword
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierSingleQuotedState
-        | Is Codepoint.GreaterThanSign ->
+            Switch this.DoctypePublicIdentifierSingleQuotedState
+        | Is Unicode.GreaterThanSign ->
             onError MissingDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypePublicIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BeforeDoctypePublicIdentifierState () =
+    member this.BeforeDoctypePublicIdentifierState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.QuotationMark ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.QuotationMark ->
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierDoubleQuotedState
-        | Is Codepoint.Apostrophe ->
+            Switch this.DoctypePublicIdentifierDoubleQuotedState
+        | Is Unicode.Apostrophe ->
             setDoctypePublicIdentifier ""
-            Switch DoctypePublicIdentifierSingleQuotedState
+            Switch this.DoctypePublicIdentifierSingleQuotedState
 
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.GreaterThanSign ->
             onError MissingDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypePublicIdentifier
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and DoctypePublicIdentifierDoubleQuotedState () =
+    member this.DoctypePublicIdentifierDoubleQuotedState () =
         match input.Next() with
-        | Is Codepoint.QuotationMark -> Switch AfterDoctypePublicIdentifierState
-        | Is Codepoint.Null ->
+        | Is Unicode.QuotationMark -> Switch this.AfterDoctypePublicIdentifierState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToDoctypePublicIdentifier Codepoint.ReplacementChar
+            appendToDoctypePublicIdentifier Unicode.ReplacementChar
             Stay
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypePublicIdentifier c
             Stay
 
-    and DoctypePublicIdentifierSingleQuotedState () =
+    member this.DoctypePublicIdentifierSingleQuotedState () =
         match input.Next() with
-        | Is Codepoint.Apostrophe -> Switch AfterDoctypePublicIdentifierState
-        | Is Codepoint.Null ->
+        | Is Unicode.Apostrophe -> Switch this.AfterDoctypePublicIdentifierState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToDoctypePublicIdentifier Codepoint.ReplacementChar
+            appendToDoctypePublicIdentifier Unicode.ReplacementChar
             Stay
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypePublicIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypePublicIdentifier c
             Stay
 
-    and AfterDoctypePublicIdentifierState () =
+    member this.AfterDoctypePublicIdentifierState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BetweenDoctypePublicAndSystemIdentifiersState
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Is Codepoint.QuotationMark ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BetweenDoctypePublicAndSystemIdentifiersState
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Is Unicode.QuotationMark ->
             onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
-        | Is Codepoint.Apostrophe ->
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
+        | Is Unicode.Apostrophe ->
             onError MissingWhitespaceBetweenDoctypePublicAndSystemIdentifiers
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
-        | EOF ->
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BetweenDoctypePublicAndSystemIdentifiersState () =
+    member this.BetweenDoctypePublicAndSystemIdentifiersState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Is Codepoint.QuotationMark ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Is Unicode.QuotationMark ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
-        | Is Codepoint.Apostrophe ->
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
+        | Is Unicode.Apostrophe ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
-        | EOF ->
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and AfterDoctypeSystemKeywordState () =
+    member this.AfterDoctypeSystemKeywordState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Switch BeforeDoctypeSystemIdentifierState
-        | Is Codepoint.QuotationMark ->
+        | Consume Unicode.IsAsciiWhitespace -> Switch this.BeforeDoctypeSystemIdentifierState
+        | Is Unicode.QuotationMark ->
             onError MissingWhitespaceAfterDoctypeSystemKeyword
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
-        | Is Codepoint.Apostrophe ->
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
+        | Is Unicode.Apostrophe ->
             onError MissingWhitespaceAfterDoctypeSystemKeyword
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
-        | Is Codepoint.GreaterThanSign ->
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
+        | Is Unicode.GreaterThanSign ->
             onError MissingDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BeforeDoctypeSystemIdentifierState () =
+    member this.BeforeDoctypeSystemIdentifierState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.QuotationMark ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.QuotationMark ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierDobuleQuotedState
-        | Is Codepoint.Apostrophe ->
+            Switch this.DoctypeSystemIdentifierDobuleQuotedState
+        | Is Unicode.Apostrophe ->
             setDoctypeSystemIdentifier ""
-            Switch DoctypeSystemIdentifierSingleQuotedState
-        | Is Codepoint.GreaterThanSign ->
+            Switch this.DoctypeSystemIdentifierSingleQuotedState
+        | Is Unicode.GreaterThanSign ->
             onError MissingDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError MissingQuoteBeforeDoctypeSystemIdentifier
             setForceQuirks true
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and DoctypeSystemIdentifierDobuleQuotedState () =
+    member this.DoctypeSystemIdentifierDobuleQuotedState () =
         match input.Next() with
-        | Is Codepoint.QuotationMark -> Switch AfterDoctypeSystemIdentifierState
-        | Is Codepoint.Null ->
+        | Is Unicode.QuotationMark -> Switch this.AfterDoctypeSystemIdentifierState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToDoctypeSystemIdentifier Codepoint.ReplacementChar
+            appendToDoctypeSystemIdentifier Unicode.ReplacementChar
             Stay
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypeSystemIdentifier c
             Stay
 
-    and DoctypeSystemIdentifierSingleQuotedState () =
+    member this.DoctypeSystemIdentifierSingleQuotedState () =
         match input.Next() with
-        | Is Codepoint.Apostrophe -> Switch AfterDoctypeSystemIdentifierState
-        | Is Codepoint.Null ->
+        | Is Unicode.Apostrophe -> Switch this.AfterDoctypeSystemIdentifierState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
-            appendToDoctypeSystemIdentifier Codepoint.ReplacementChar
+            appendToDoctypeSystemIdentifier Unicode.ReplacementChar
             Stay
-        | Is Codepoint.GreaterThanSign ->
+        | Is Unicode.GreaterThanSign ->
             onError AbruptDoctypeSystemIdentifier
             setForceQuirks true
-            switchAndEmitCurrentToken DataState
-        | EOF ->
+            switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             appendToDoctypeSystemIdentifier c
             Stay
 
-    and AfterDoctypeSystemIdentifierState () =
+    member this.AfterDoctypeSystemIdentifierState () =
         match input.Next() with
-        | Consume Codepoint.IsAsciiWhitespace -> Stay
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | EOF ->
+        | Consume Unicode.IsAsciiWhitespace -> Stay
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | None ->
             onError EofInDoctype
             setForceQuirks true
             emitCurrentToken ()
             emitEof ()
             Done
-        | Codepoint c ->
+        | Some c ->
             onError UnexpectedCharacterAfterDoctypeSystemIdentifier
-            reconsume BogusDoctypeState c
+            reconsume this.BogusDoctypeState c
 
-    and BogusDoctypeState () =
+    member this.BogusDoctypeState () =
         match input.Next() with
-        | Is Codepoint.GreaterThanSign -> switchAndEmitCurrentToken DataState
-        | Is Codepoint.Null ->
+        | Is Unicode.GreaterThanSign -> switchAndEmitCurrentToken this.DataState
+        | Is Unicode.Null ->
             onError UnexpectedNullCharacter
             Stay
-        | EOF ->
+        | None ->
             emitCurrentToken ()
             emitEof ()
             Done
         | _ -> Stay
 
-    and CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
+    member this.CharacterReferenceState (resume: unit -> Step) (emit: Rune -> unit) (inAttribute: bool) () : Step =
         tempBuffer.Clear() |> ignore
-        tempBuffer.Append Codepoint.Ampersand |> ignore
+        tempBuffer.Append Unicode.Ampersand |> ignore
 
         match input.Next() with
-        | Matches Codepoint.IsAsciiAlphanumeric c -> reconsume (NamedCharacterReferenceState resume emit inAttribute) c
-        | Is Codepoint.NumberSign ->
-            tempBuffer.Append Codepoint.NumberSign |> ignore
-            Switch(NumericCharacterReferenceState resume emit)
+        | Matches Unicode.IsAsciiAlphanumeric c -> reconsume (this.NamedCharacterReferenceState resume emit inAttribute) c
+        | Is Unicode.NumberSign ->
+            tempBuffer.Append Unicode.NumberSign |> ignore
+            Switch(this.NumericCharacterReferenceState resume emit)
         | item ->
             flushCodepointsConsumedAsCharacterReferences emit
             reconsumeItem resume item
 
-    and NamedCharacterReferenceState resume emit inAttribute () : Step =
+    member this.NamedCharacterReferenceState resume emit inAttribute () : Step =
         let bestMatch, buff = Entities.matchEntity input
 
         match bestMatch with
@@ -1056,8 +1053,8 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
 
             let nextIsAttributeValue =
                 match input.Peek() with
-                | Is Codepoint.EqualsSign -> true
-                | Matches Codepoint.IsAsciiAlphanumeric c -> true
+                | Is Unicode.EqualsSign -> true
+                | Matches Unicode.IsAsciiAlphanumeric c -> true
                 | _ -> false
 
             if inAttribute && not wasSemi && nextIsAttributeValue then
@@ -1079,91 +1076,91 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
         | None ->
             tempBuffer.Append buff |> ignore
             flushCodepointsConsumedAsCharacterReferences emit
-            Switch(AmbiguousAmpersandState resume emit)
+            Switch(this.AmbiguousAmpersandState resume emit)
 
-    and AmbiguousAmpersandState resume emit () =
+    member this.AmbiguousAmpersandState resume emit () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiAlphanumeric c ->
+        | Matches Unicode.IsAsciiAlphanumeric c ->
             emit c
             Stay
-        | Is Codepoint.Semicolon ->
+        | Is Unicode.Semicolon ->
             onError UnknownNamedCharacterReference
-            reconsume resume Codepoint.Semicolon
+            reconsume resume Unicode.Semicolon
         | item -> reconsumeItem resume item
 
-    and NumericCharacterReferenceState resume emit () : Step =
+    member this.NumericCharacterReferenceState resume emit () : Step =
         characterReferenceCode <- 0I
 
         match input.Next() with
-        | IsAny [ Codepoint.LatinSmallLetterX; Codepoint.LatinCapitalLetterX ] c ->
+        | IsAny [ Unicode.LatinSmallLetterX; Unicode.LatinCapitalLetterX ] c ->
             tempBuffer.Append c |> ignore
-            Switch(HexadecimalCharacterReferenceStartState resume emit)
-        | Matches Codepoint.IsAsciiDigit c -> reconsume (DecimalCharacterReferenceState resume emit) c
+            Switch(this.HexadecimalCharacterReferenceStartState resume emit)
+        | Matches Unicode.IsAsciiDigit c -> reconsume (this.DecimalCharacterReferenceState resume emit) c
         | item ->
             onError AbsenceOfDigitsInNumericCharacterReference
             flushCodepointsConsumedAsCharacterReferences emit
             reconsumeItem resume item
 
-    and HexadecimalCharacterReferenceStartState resume emit () =
+    member this.HexadecimalCharacterReferenceStartState resume emit () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiHexDigit c -> reconsume (HexadecimalCharacterReferenceState resume emit) c
+        | Matches Unicode.IsAsciiHexDigit c -> reconsume (this.HexadecimalCharacterReferenceState resume emit) c
         | item ->
             onError AbsenceOfDigitsInNumericCharacterReference
             flushCodepointsConsumedAsCharacterReferences emit
             reconsumeItem resume item
 
-    and HexadecimalCharacterReferenceState resume emit () =
+    member this.HexadecimalCharacterReferenceState resume emit () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiDigit c ->
+        | Matches Unicode.IsAsciiDigit c ->
             characterReferenceCode <- characterReferenceCode * 16I + digitFrom '0' c
             Stay
-        | Matches Codepoint.IsAsciiUpperHexDigit c ->
+        | Matches Unicode.IsAsciiUpperHexDigit c ->
             characterReferenceCode <- characterReferenceCode * 16I + digitFrom 'A' c + 10I
             Stay
-        | Matches Codepoint.IsAsciiLowerHexDigit c ->
+        | Matches Unicode.IsAsciiLowerHexDigit c ->
             characterReferenceCode <- characterReferenceCode * 16I + digitFrom 'a' c + 10I
             Stay
-        | Is Codepoint.Semicolon -> Switch(NumericCharacterReferenceEndState resume emit)
+        | Is Unicode.Semicolon -> Switch(this.NumericCharacterReferenceEndState resume emit)
         | item ->
             onError MissingSemicolonAfterCharacterReference
-            reconsumeItem (NumericCharacterReferenceEndState resume emit) item
+            reconsumeItem (this.NumericCharacterReferenceEndState resume emit) item
 
-    and DecimalCharacterReferenceState resume emit () =
+    member this.DecimalCharacterReferenceState resume emit () =
         match input.Next() with
-        | Matches Codepoint.IsAsciiDigit c ->
+        | Matches Unicode.IsAsciiDigit c ->
             characterReferenceCode <- characterReferenceCode * 10I + digitFrom '0' c
             Stay
-        | Is Codepoint.Semicolon -> Switch(NumericCharacterReferenceEndState resume emit)
+        | Is Unicode.Semicolon -> Switch(this.NumericCharacterReferenceEndState resume emit)
         | item ->
             onError MissingSemicolonAfterCharacterReference
-            reconsumeItem (NumericCharacterReferenceEndState resume emit) item
+            reconsumeItem (this.NumericCharacterReferenceEndState resume emit) item
 
-    and NumericCharacterReferenceEndState resume emit () =
+    member this.NumericCharacterReferenceEndState resume emit () =
 
         let squashed =
             if characterReferenceCode < bigint 0 || characterReferenceCode > bigint 0x10FFFF then
                 onError CharacterReferenceOutsideUnicodeRange
-                Codepoint.ReplacementChar
+                Unicode.ReplacementChar
             elif characterReferenceCode = bigint 0 then
                 onError NullCharacterReference
-                Codepoint.ReplacementChar
-            elif Codepoint.IsSurrogate(int characterReferenceCode) then
+                Unicode.ReplacementChar
+            elif Unicode.IsSurrogate(int characterReferenceCode) then
                 onError SurrogateCharacterReference
-                Codepoint.ReplacementChar
+                Unicode.ReplacementChar
             else
-                // We know by know that n is within unicode bounds and not a surrogate
+                // We know by know that n is within unicode bounds member this.not a surrogate
                 // so should be safe to cast to Rune
                 let r = Rune(int characterReferenceCode)
 
-                if Codepoint.IsNonCharacter r then
+                if Unicode.IsNonCharacter r then
                     onError NonCharacterCharacterReference
                 elif
-                    Codepoint.CarrigeReturn = r
-                    || Codepoint.IsControl r && not (Codepoint.IsAsciiWhitespace r)
+                    Unicode.CarrigeReturn = r
+                    || Unicode.IsControl r && not (Unicode.IsAsciiWhitespace r)
                 then
                     onError ControlCharacterReference
 
-                Rune(Codepoint.characterReferenceMap r.Value)
+                Rune(Unicode.characterReferenceMap r.Value)
 
         tempBuffer.Clear() |> ignore
 
@@ -1180,4 +1177,4 @@ type Tokenizer(input: InputStream, onError: ParseError -> unit, onToken: Token -
             | Switch next -> loop next
             | Done -> ()
 
-        loop (defaultArg initalstate DataState)
+        loop (defaultArg initalstate this.DataState)

@@ -1,4 +1,4 @@
-module Hello.Parsing.Codepoint
+module Hello.Parsing.Unicode
 
 open System.Text
 let Ampersand = Rune 0x26

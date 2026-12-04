@@ -2,76 +2,59 @@ namespace Hello.Parsing
 
 open System.Text
 open System.Collections.Generic
-open Hello.Parsing.Codepoint
+open Hello.Parsing.Unicode
 open System
-
-type InputItem =
-    | Codepoint of Rune
-    | EOF
 
 type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
 
     let pushbackStack = Stack<Rune>()
-    let mutable lookaheadRune: Rune voption = ValueNone
+    let mutable lookaheadRune: Rune option = None
     let reader = new System.IO.StreamReader(source, System.Text.Encoding.UTF8)
 
-    let finishSurrogate (high) : Rune voption =
-        match reader.Read() with
-        | low when System.Char.IsLowSurrogate(char low) -> ValueSome(Rune(char high, char low))
-        | _ -> ValueSome(Rune.ReplacementChar)
-
-    let decodeNext () : Rune voption =
-        match reader.Read() with
-        | -1 -> ValueNone
-        | high when System.Char.IsHighSurrogate(char high) -> finishSurrogate high
-        | c -> ValueSome(Rune(char c))
-
-    let readRaw () : Rune voption =
+    let readRaw () : Rune option =
         match lookaheadRune with
-        | ValueSome rune ->
-            lookaheadRune <- ValueNone
-            ValueSome rune
-        | ValueNone -> decodeNext ()
+        | Some rune ->
+            lookaheadRune <- None
+            Some rune
+        | None ->
+            match reader.Read() with
+            | -1 -> None
+            | high when System.Char.IsHighSurrogate(char high) ->
+                match reader.Read() with
+                | low when System.Char.IsLowSurrogate(char low) -> Some(Rune(char high, char low))
+                | _ -> Some(Rune.ReplacementChar)
 
-    let readNewline () : Rune voption =
-        match readRaw () with
-        | ValueSome next when next <> Rune '\n' -> lookaheadRune <- ValueSome next
-        | _ -> ()
+            | c -> Some(Rune(char c))
 
-        ValueSome(Rune '\n')
 
     let checkRune r =
-        if Codepoint.IsNonCharacter r then
-            onError ParseError.NonCharacterInInputStream
-        elif
-            Codepoint.IsControl r
-            && not (Codepoint.IsAsciiWhitespace r)
-            && not (Codepoint.IsNull r)
-        then
-            onError ParseError.ControlCharacterInInputStream
+        if IsNonCharacter r then
+            onError NonCharacterInInputStream
+        elif IsControl r && not (IsAsciiWhitespace r) && not (IsNull r) then
+            onError ControlCharacterInInputStream
 
-    let next () : Rune voption =
+    member this.Next() : Rune option =
         if pushbackStack.Count > 0 then
-            ValueSome(pushbackStack.Pop())
+            Some(pushbackStack.Pop())
         else
             match readRaw () with
-            | ValueNone -> ValueNone
-            | ValueSome r when r = Rune '\r' -> readNewline ()
-            | ValueSome r ->
+            | None -> None
+            | Some r when r = Rune '\r' ->
+                match readRaw () with
+                | Some next when next <> Rune '\n' -> lookaheadRune <- Some next
+                | _ -> ()
+
+                Some(Rune '\n')
+            | Some r ->
                 checkRune r
-                ValueSome r
+                Some r
 
-    member this.Next() : InputItem =
-        match next () with
-        | ValueSome r -> Codepoint r
-        | ValueNone -> EOF
-
-    member this.Peek() : InputItem =
-        match next () with
-        | ValueSome r ->
+    member this.Peek() =
+        match this.Next() with
+        | Some r ->
             pushbackStack.Push r
-            Codepoint r
-        | ValueNone -> EOF
+            Some r
+        | None -> None
 
     member this.PushBack(rune: Rune) : unit = pushbackStack.Push rune
 
@@ -83,15 +66,15 @@ type InputStream(source: System.IO.Stream, onError: ParseError -> unit) =
             if i >= pattern.Length then
                 true
             else
-                let c = next ()
+                let c = this.Next()
 
                 match c with
-                | ValueNone ->
+                | None ->
                     for k = consumed.Count - 1 downto 0 do
                         pushbackStack.Push consumed[k]
 
                     false
-                | ValueSome r ->
+                | Some r ->
                     consumed.Add r
 
                     if
